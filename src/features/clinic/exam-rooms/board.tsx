@@ -41,6 +41,9 @@ import {
 } from "@/domains/exam-room/types";
 import { cn } from "@/shared/lib/utils";
 
+import { RouteDialog } from "./route-dialog";
+import { useRouteVisit } from "./use-route-visit";
+
 export type Room = RoomBoard["rooms"][number];
 export type RoomAction = "call-next" | "pass-over" | "no-show" | "finish" | "pause" | "resume";
 /** What happens to the patient in the room: each asks before it is done. */
@@ -99,6 +102,13 @@ export function ExamRoomBoard() {
   const { data: canOperate } = useCan({ resource: "exam_rooms", action: "operate" });
   const { data: canSetUp } = useCan({ resource: "exam_rooms", action: "create" });
   const { data: canExamine } = useCan({ resource: "clinical_encounters", action: "create" });
+  // The desk's: which doctor a waiting patient goes to (one who follows them, say).
+  const { data: canRouteAccess } = useCan({ resource: "appointments", action: "check_in" });
+  const canRoute = canRouteAccess?.can ?? false;
+  const [routing, setRouting] = useState<BoardVisit | null>(null);
+  const { route, pending: routePending } = useRouteVisit(() => void query.refetch());
+  // Back to the shared line: undone with one more "Điều phối", so it is not asked twice.
+  const release = canRoute ? (visit: BoardVisit) => route(visit, null) : undefined;
 
   const invalidate = useInvalidate();
   const { mutate } = useCustomMutation<RoomBoard>();
@@ -212,6 +222,7 @@ export function ExamRoomBoard() {
                 room={room}
                 canOperate={canOperate?.can ?? false}
                 canExamine={canExamine?.can ?? false}
+                onRelease={release}
                 pending={pending[room.id] ?? null}
                 onAction={(action) =>
                   action === "finish" || action === "pass-over" || action === "no-show"
@@ -249,6 +260,16 @@ export function ExamRoomBoard() {
                   {visit.patientName}
                 </Link>
                 <span className="text-muted-foreground truncate text-xs">{doctor?.fullName ?? "Hàng chờ chung"}</span>
+                {canRoute &&
+                  (doctor ? (
+                    <Button size="sm" variant="ghost" disabled={routePending} onClick={() => route(visit, null)}>
+                      Về hàng chung
+                    </Button>
+                  ) : (
+                    <Button size="sm" variant="ghost" disabled={routePending} onClick={() => setRouting(visit)}>
+                      Điều phối
+                    </Button>
+                  ))}
               </li>
             ))}
           </ol>
@@ -273,11 +294,27 @@ export function ExamRoomBoard() {
                 </Link>
                 {visit.department && <Badge variant="outline">{visit.department}</Badge>}
                 <span className="text-muted-foreground text-xs tabular-nums">{clockTime(visit.checkedInAt)}</span>
+                {canRoute && (
+                  <Button size="sm" variant="ghost" disabled={routePending} onClick={() => setRouting(visit)}>
+                    Điều phối
+                  </Button>
+                )}
               </li>
             ))}
           </ol>
         </Card>
       )}
+
+      <RouteDialog
+        visit={routing}
+        rooms={rooms}
+        pending={routePending}
+        onClose={() => setRouting(null)}
+        onConfirm={(employeeId, doctorName) => {
+          if (routing) route(routing, employeeId, doctorName);
+          setRouting(null);
+        }}
+      />
 
       {board && board.withoutRoom.length > 0 && (
         <Card className="flex flex-col gap-3 p-5">
@@ -290,7 +327,7 @@ export function ExamRoomBoard() {
           {board.withoutRoom.map((queue) => (
             <div key={queue.doctor.id} className="flex flex-col gap-1.5">
               <span className="text-sm font-medium">{queue.doctor.fullName}</span>
-              <WaitingList visits={queue.waiting} />
+              <WaitingList visits={queue.waiting} onRelease={release} />
               <AwayList visits={queue.away ?? []} />
             </div>
           ))}
@@ -306,10 +343,13 @@ function RoomCard({
   canExamine,
   pending,
   onAction,
+  onRelease,
 }: {
   room: Room;
   canOperate: boolean;
   canExamine: boolean;
+  /** Only for the desk: sends a visit waiting for this room's doctor back to the shared line. */
+  onRelease?: (visit: BoardVisit) => void;
   pending: RoomAction | null;
   onAction: (action: RoomAction) => void;
 }) {
@@ -417,14 +457,21 @@ function RoomCard({
 
       <div className="flex flex-col gap-1.5">
         <span className="text-muted-foreground text-xs font-medium">Đang chờ ({room.waiting.length})</span>
-        <WaitingList visits={room.waiting} />
+        <WaitingList visits={room.waiting} onRelease={onRelease} />
       </div>
       <AwayList visits={room.away ?? []} />
     </Card>
   );
 }
 
-export function WaitingList({ visits }: { visits: BoardVisit[] }) {
+export function WaitingList({
+  visits,
+  onRelease,
+}: {
+  visits: BoardVisit[];
+  /** Offered on a visit the desk may send back to the shared line: not a referral, not a patient back with results. */
+  onRelease?: (visit: BoardVisit) => void;
+}) {
   if (visits.length === 0) {
     return <span className="text-muted-foreground text-sm">Không có ai.</span>;
   }
@@ -442,6 +489,11 @@ export function WaitingList({ visits }: { visits: BoardVisit[] }) {
             <span className="text-warning-text text-xs">Đã gọi, vắng</span>
           ) : (
             <span className="text-muted-foreground text-xs tabular-nums">{clockTime(visit.checkedInAt)}</span>
+          )}
+          {onRelease && !visit.returned && (
+            <Button size="sm" variant="ghost" onClick={() => onRelease(visit)}>
+              Về hàng chung
+            </Button>
           )}
         </li>
       ))}
