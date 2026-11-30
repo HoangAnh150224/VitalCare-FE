@@ -8,11 +8,6 @@
 const MESSAGES: [prefix: string, vi: string | ((message: string) => string)][] = [
   // Payment
   ["This bill is already settled", "Hóa đơn này đã được thanh toán."],
-  [
-    "The patient started paying online",
-    "Bệnh nhân đang thanh toán qua VNPay (trong 15 phút gần đây). Chờ giao dịch xong hoặc hết hạn rồi mới thu tại quầy.",
-  ],
-  ["Online payment is not set up", "Phòng khám chưa bật thanh toán online. Vui lòng thanh toán tại quầy."],
   ["At the counter: cash or bank transfer", "Tại quầy chỉ nhận tiền mặt hoặc chuyển khoản."],
   ["Pick how it was paid", "Chọn hình thức thanh toán."],
   // Revenue report

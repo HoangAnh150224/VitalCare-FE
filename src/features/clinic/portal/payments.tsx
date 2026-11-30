@@ -17,7 +17,7 @@ const clinicDay = (instant: string) =>
 
 /**
  * What the account has been billed and how each bill was paid: cash or a
- * transfer at the desk, or VNPay — including the attempts that failed, so a
+ * transfer at the desk, or a transfer SePay reported — including the attempts that failed, so a
  * patient who says "I paid" can see what the clinic sees.
  */
 export const PortalPayments = () => {
@@ -36,7 +36,7 @@ export const PortalPayments = () => {
       <div>
         <h1>Thanh toán</h1>
         <p className="text-muted-foreground mt-1 text-sm">
-          Hóa đơn của bạn và người thân, cùng từng lần thanh toán tại quầy hoặc qua VNPay.
+          Hóa đơn của bạn và người thân, cùng từng lần thanh toán tại quầy hoặc chuyển khoản.
         </p>
       </div>
 

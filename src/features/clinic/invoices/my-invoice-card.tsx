@@ -1,7 +1,6 @@
 import { useCustom, useCustomMutation, useInvalidate, useNotification, useOne } from "@refinedev/core";
 import { CreditCardIcon, StoreIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
 
 import { API_URL } from "@/shared/api/constants";
 import {
@@ -21,19 +20,8 @@ import { cn } from "@/shared/lib/utils";
 import type { Appointment } from "@/domains/appointment/types";
 import type { OwnInvoice } from "@/domains/billing/types";
 import { formatLocalDate, formatMoney } from "@/shared/lib/format";
-import { billingErrorNotification } from "@/domains/billing/messages";
 import { InvoiceLines, InvoiceStatusBadge, PaymentHistory } from "./invoice-lines";
 import { TransferBox } from "./transfer-box";
-
-/** What VNPay's return tells the customer, by the `?payment=` the API sends them back with. */
-const RETURN_MESSAGES: Record<string, { type: "success" | "error"; message: string }> = {
-  success: { type: "success", message: "Thanh toán thành công. Cảm ơn bạn!" },
-  failed: {
-    type: "error",
-    message: "Thanh toán chưa thành công. Bạn có thể thử lại, hoặc chọn trả tại quầy (nếu được).",
-  },
-  invalid: { type: "error", message: "Không xác nhận được giao dịch. Vui lòng liên hệ quầy lễ tân." },
-};
 
 /** How often an unpaid bill with a transfer on offer asks whether the money arrived. */
 const TRANSFER_POLL_MS = 5_000;
@@ -43,10 +31,10 @@ const TRANSFER_POLL_MS = 5_000;
  * examination fee first — paid before the visit, it is what puts the patient
  * in the queue, ordered by when it was paid — then each ordered service, paid
  * before it is done. Each by a VietQR bank transfer (confirmed by itself when
- * the money lands) or VNPay, or at the desk.
+ * the money lands), or at the desk.
  */
 export function MyInvoiceCard({ appointmentId, className }: { appointmentId: number; className?: string }) {
-  const { result, query } = useCustom<OwnInvoice[]>({
+  const { result } = useCustom<OwnInvoice[]>({
     url: `${API_URL}/my_appointments/${appointmentId}/invoice/all`,
     method: "get",
     errorNotification: false,
@@ -72,27 +60,6 @@ export function MyInvoiceCard({ appointmentId, className }: { appointmentId: num
   const deskAllowed = !rules?.data?.onlinePaymentRequired;
   // Whether the patient chose to pay at the desk: kept on the visit, so the slip says so after a reload too.
   const { result: visit } = useOne<Appointment>({ resource: "my_appointments", id: appointmentId });
-  const { open } = useNotification();
-  const [params, setParams] = useSearchParams();
-  const outcome = params.get("payment");
-  const refetch = query.refetch;
-
-  // Back from VNPay: say how it went once, then drop the flag so a reload does not repeat it.
-  useEffect(() => {
-    const message = outcome ? RETURN_MESSAGES[outcome] : undefined;
-    if (!message) return;
-    // Keyed, so a second run of this effect (StrictMode, a re-render) shows the same toast, not another.
-    open?.({ ...message, key: "vnpay-return" });
-    void refetch();
-    setParams(
-      (current) => {
-        current.delete("payment");
-        return current;
-      },
-      { replace: true },
-    );
-  }, [outcome, open, refetch, setParams]);
-
   if (bills.length === 0) return null;
   return (
     <div className={cn("mx-auto flex w-full max-w-md flex-col gap-3", className)}>
@@ -113,25 +80,16 @@ function choiceError(error: unknown): string {
 }
 
 function BillCard({ own, deskAllowed, visit }: { own: OwnInvoice; deskAllowed: boolean; visit?: Appointment }) {
-  const { invoice, onlinePayment, transfer } = own;
-  const { mutate, mutation } = useCustomMutation<{ url: string }>();
+  const { invoice, transfer } = own;
   const { mutate: choose, mutation: saving } = useCustomMutation<Appointment>();
   const invalidate = useInvalidate();
   const { open } = useNotification();
   // UC-01 step 4: the examination fee is paid online now, or at the desk on the day (it stays unpaid
   // and the place is held until the day's last check-in, BR-10). Services are paid as before.
-  const choosing = invoice.kind !== "service" && (onlinePayment || transfer);
+  const choosing = invoice.kind !== "service" && Boolean(transfer);
   // At the desk is the visit's own record; online is only revealed here, it needs nothing saved.
   const atDesk = Boolean(choosing && deskAllowed && visit?.deskPaymentChosenAt);
   const [online, setOnline] = useState(false);
-  // Set once VNPay's link is back: the page is leaving, a second click would open a second transaction.
-  const [redirecting, setRedirecting] = useState(false);
-  // Back from VNPay through the browser's cache: the page is restored as it was left, so let it pay again.
-  useEffect(() => {
-    const restored = (event: PageTransitionEvent) => event.persisted && setRedirecting(false);
-    window.addEventListener("pageshow", restored);
-    return () => window.removeEventListener("pageshow", restored);
-  }, []);
   const [confirmDesk, setConfirmDesk] = useState(false);
   const showOnline = !choosing || !deskAllowed || (online && !atDesk);
 
@@ -143,25 +101,6 @@ function BillCard({ own, deskAllowed, visit }: { own: OwnInvoice; deskAllowed: b
     }
     previous.current = invoice.status;
   }, [invoice.status, invoice.id, open]);
-
-  const pay = () =>
-    mutate(
-      {
-        url: `${API_URL}/my_invoices/${invoice.id}/vnpay`,
-        method: "post",
-        values: {},
-        config: { headers: { "Content-Type": "application/json" } },
-        successNotification: false,
-        errorNotification: billingErrorNotification,
-      },
-      // A full navigation: VNPay's page, then back to this slip through the API's return.
-      {
-        onSuccess: ({ data }) => {
-          setRedirecting(true);
-          window.location.assign(data.url);
-        },
-      },
-    );
 
   /** Saves paying at the desk ({@code desk}) or online after all, then re-reads the visit. */
   const setDesk = (desk: boolean) =>
@@ -265,12 +204,6 @@ function BillCard({ own, deskAllowed, visit }: { own: OwnInvoice; deskAllowed: b
             </p>
           )}
           {transfer && <TransferBox transfer={transfer} />}
-          {onlinePayment ? (
-            <Button onClick={pay} disabled={mutation.isPending || redirecting}>
-              <CreditCardIcon />
-              {mutation.isPending || redirecting ? "Đang chuyển đến VNPay..." : "Thanh toán qua VNPay"}
-            </Button>
-          ) : null}
           {choosing && deskAllowed ? (
             <Button variant="link" className="h-auto w-fit p-0 text-xs" onClick={() => setConfirmDesk(true)}>
               Không thanh toán được? Chọn trả tại quầy
@@ -278,7 +211,7 @@ function BillCard({ own, deskAllowed, visit }: { own: OwnInvoice; deskAllowed: b
           ) : (
             !choosing && (
               <p className="text-muted-foreground text-xs">
-                {onlinePayment || transfer ? "Hoặc thanh toán tại quầy lễ tân." : "Vui lòng thanh toán tại quầy lễ tân."}
+                {transfer ? "Hoặc thanh toán tại quầy lễ tân." : "Vui lòng thanh toán tại quầy lễ tân."}
               </p>
             )
           )}

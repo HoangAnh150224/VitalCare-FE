@@ -110,7 +110,7 @@ export function AppointmentActions({ appointment, resource, size = "default", co
   }
 
   const finish = (message: string, data: Appointment | undefined, description?: string) => {
-    // The customer's side also drops its slip's bills (a useCustom query), so a cancelled visit stops offering VNPay.
+    // The customer's side also drops its slip's bills (a useCustom query), so a cancelled visit stops offering payment.
     invalidate({ resource, invalidates: desk ? ["detail", "list"] : ["all"], id: appointment.id });
     open?.({ type: "success", message, description });
     if (data) onDone?.(data);
