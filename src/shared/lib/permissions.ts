@@ -39,10 +39,13 @@ export const ACTION_TO_PERMISSION: Record<
   | "review"
   | "export"
   | "transfer"
+  | "perform"
 > = {
+  // service_orders:perform — carrying an ordered service out; the service technician's.
+  perform: "perform",
   // customers:assign — putting a patient in somebody's care and on a device.
   assign: "assign",
-  // customers:assign_staff — the care team; the clinic administrator's alone (SRS 3.1.3).
+  // customers:assign_staff — the care team, managed by the front desk on the customer page.
   assign_staff: "assign_staff",
   list: "read",
   show: "read",
@@ -104,6 +107,11 @@ export function permissionFor(
   action: string
 ): string | null {
   if (!resource || UNGUARDED_RESOURCES.has(resource)) return null;
+  if (resource === "revenue_report") return "invoices:report";
+  // A doctor's own queue: whoever opens encounters works it.
+  if (resource === "my_exam_queue" || resource === "my_active_visits") {
+    return "clinical_encounters:write";
+  }
   const suffix = ACTION_TO_PERMISSION[action];
   return suffix ? `${resource}:${suffix}` : null;
 }
@@ -161,12 +169,13 @@ export function isPortalAccount(
  * (a device's readings, the rooms' queue), so this is the menu, not the grants.
  */
 export const CLINIC_ADMIN_MENU = {
-  clinic: ["employees", "licenses", "doctor_schedules", "devices", "alert_rules", "clinic_roles", "exam_rooms", "clinics"],
-  administration: ["medical_services", "invoices", "reports", "feedback", "first_aid_articles", "notifications"],
+  clinic: ["employees", "licenses", "doctor_schedules", "devices", "alert_rules", "clinic_roles", "clinics"],
+  administration: ["medical_services", "invoices", "revenue_report", "reports", "feedback", "first_aid_articles", "notifications"],
 } as const;
 
 /** The staff's and doctors' screens a clinic administrator does not open. */
 export const CLINIC_ADMIN_HIDDEN = new Set([
+  "exam_rooms",
   "appointments",
   "customers",
   "vital_signs",
@@ -184,7 +193,35 @@ export function isClinicAdminOnly(roles: readonly string[] | undefined): boolean
 }
 
 /** A doctor orders services from the catalogue (Chỉ định dịch vụ) but does not manage it. */
-const DOCTOR_HIDDEN = new Set(["medical_services"]);
+const DOCTOR_HIDDEN = new Set(["medical_services", "exam_rooms", "first_aid_articles"]);
+/**
+ * Left out of the sidebar only, for a doctor and for the front desk. A doctor
+ * reaches encounters and the services ordered in them from their patients
+ * (Bệnh nhân của tôi) and their queue; the front desk does not examine or
+ * order at all, and only follows a visit from its booking or bill. Result
+ * returns are set by the technician who does the service, and the patient goes
+ * back to the doctor's room, where the results are sent: neither needs a list
+ * of them. The screens stay open — the visit, the bill and the order pages
+ * link to them. Technicians keep theirs.
+ */
+const VISIT_SCREENS = new Set(["clinical_encounters", "service_orders", "result_returns"]);
+const REQUESTED_MENU_HIDDEN = new Set(["clinics", "reports"]);
+
+/** Menu entries an account does not need, though their screens stay open to it (unlike {@link hiddenMenus}). */
+export function sidebarOnlyHidden(roles: readonly string[] | undefined): ReadonlySet<string> {
+  const administers = roles?.includes("CLINIC_ADMIN") || roles?.includes("ADMIN");
+  if (!administers && (roles?.includes("DOCTOR") || roles?.includes("MANAGER"))) {
+    return new Set([...REQUESTED_MENU_HIDDEN, ...VISIT_SCREENS]);
+  }
+  return REQUESTED_MENU_HIDDEN;
+}
+
+/**
+ * Healthcare staff (the front desk) works the day; managing the clinic's staff
+ * and its IoMT devices (register, edit, secrets, simulation) is the clinic
+ * administrator's. Handing a device to a patient stays on the customer page.
+ */
+const MANAGER_HIDDEN = new Set(["employees", "devices"]);
 const NONE_HIDDEN = new Set<string>();
 
 /**
@@ -195,5 +232,6 @@ const NONE_HIDDEN = new Set<string>();
 export function hiddenMenus(roles: readonly string[] | undefined): ReadonlySet<string> {
   if (isClinicAdminOnly(roles)) return CLINIC_ADMIN_HIDDEN;
   if (roles?.includes("DOCTOR") && !roles.includes("CLINIC_ADMIN") && !roles.includes("ADMIN")) return DOCTOR_HIDDEN;
+  if (roles?.includes("MANAGER") && !roles.includes("CLINIC_ADMIN") && !roles.includes("ADMIN")) return MANAGER_HIDDEN;
   return NONE_HIDDEN;
 }

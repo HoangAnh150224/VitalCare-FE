@@ -15,7 +15,7 @@ import {
 import { formatDate, formatLocalDate } from "@/shared/lib/format";
 import type { MyPatient } from "@/domains/assignment/types";
 import { STAFF_TYPE_LABELS } from "@/domains/employee/types";
-import { EncounterHistoryPanel } from "../encounters/encounter-history-panel";
+import { HealthRecord } from "../encounters/health-record";
 import { MedicalRecordPanel } from "../encounters/medical-record-panel";
 import { MonitoringNotesPanel } from "../encounters/monitoring-notes-panel";
 import { MonitoringSummaryPanel } from "../vital-signs/monitoring-summary";
@@ -40,7 +40,11 @@ export const MyPatientShow = ({
   title,
 }: MyPatientShowProps = {}) => {
   const { result: record, query } = useShow<MyPatient>({ resource, id });
+  // Examined but not followed — a new patient: their visits and results, none of the home monitoring.
+  const followed = record?.followingSince != null;
 
+  // No "Tạo lần khám" here: a visit is opened from the patient's checked-in
+  // booking, so its result reaches them in the portal.
   return (
     <ShowView>
       <ShowViewHeader resource={resource} title={title} />
@@ -58,7 +62,7 @@ export const MyPatientShow = ({
             </div>
             <MetaStrip className="shrink-0">
               <MetaItem label="Theo dõi từ">
-                {formatDate(record?.followingSince)}
+                {followed ? formatDate(record?.followingSince) : "Bệnh nhân khám tại phòng"}
               </MetaItem>
               <MetaItem label="Thiết bị">
                 {record?.device ? (
@@ -116,20 +120,21 @@ export const MyPatientShow = ({
         </DetailPanel>
       </div>
 
-      {record && <MonitoringSummaryPanel customerId={record.id} />}
+      {record && followed && <MonitoringSummaryPanel customerId={record.id} />}
       {record && <MonitoringOrdersPanel customerId={record.id} />}
+
+      {/* The visits and their results, a timeline like the patient's own health record. */}
+      {record && <HealthRecord key={`health-${record.id}`} customerId={record.id} />}
 
       {record && (
         <div className="grid min-w-0 gap-4 lg:grid-cols-2">
           <MedicalRecordPanel key={record.id} customerId={record.id} />
-          <MonitoringNotesPanel
-            key={`notes-${record.id}`}
-            customerId={record.id}
-          />
-          <EncounterHistoryPanel
-            customerId={record.id}
-            patientName={record.fullName}
-          />
+          {followed && (
+            <MonitoringNotesPanel
+              key={`notes-${record.id}`}
+              customerId={record.id}
+            />
+          )}
         </div>
       )}
     </ShowView>

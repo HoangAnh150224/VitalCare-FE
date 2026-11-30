@@ -15,6 +15,7 @@ import { Link } from "react-router";
 import { API_URL } from "@/shared/api/constants";
 import { subscribe } from "@/shared/api/live";
 import { customResult } from "@/shared/hooks/use-custom-result";
+import { billingErrorNotification } from "@/domains/billing/messages";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -40,10 +41,10 @@ import {
 } from "@/domains/exam-room/types";
 import { cn } from "@/shared/lib/utils";
 
-type Room = RoomBoard["rooms"][number];
-type RoomAction = "call-next" | "pass-over" | "no-show" | "finish" | "pause" | "resume";
+export type Room = RoomBoard["rooms"][number];
+export type RoomAction = "call-next" | "pass-over" | "no-show" | "finish" | "pause" | "resume";
 /** What happens to the patient in the room: each asks before it is done. */
-type Decision = "finish" | "pass-over" | "no-show";
+export type Decision = "finish" | "pass-over" | "no-show";
 
 const STATUS_VARIANT: Record<ExamRoomStatus, "success" | "default" | "neutral"> = {
   available: "success",
@@ -69,6 +70,16 @@ const clockTime = (value: string | null) =>
  * reload; the board itself comes over HTTP, through the clinic scope), with a
  * slow poll behind it for when the socket is down.
  */
+/** The rooms in their departments, in the order the board already sends them (by department, then code). */
+function byDepartment<R extends { department?: string | null }>(rooms: R[]): [string | null, R[]][] {
+  const groups = new Map<string | null, R[]>();
+  for (const room of rooms) {
+    const key = room.department ?? null;
+    groups.set(key, [...(groups.get(key) ?? []), room]);
+  }
+  return [...groups.entries()];
+}
+
 export function ExamRoomBoard() {
   const { result, query } = useCustom<RoomBoard>({
     url: `${API_URL}/exam_rooms/board`,
@@ -100,12 +111,19 @@ export function ExamRoomBoard() {
     setPending((current) => ({ ...current, [room.id]: action }));
     mutate(
       {
-        url: `${API_URL}/exam_rooms/${room.id}/${action}`,
+        // A decision names the visit it was about: the server refuses it (409) when somebody else is
+        // inside by now, instead of acting on them -- the board can be up to a poll behind.
+        url: `${API_URL}/exam_rooms/${room.id}/${action}${
+          room.current && action !== "call-next" && action !== "pause" && action !== "resume"
+            ? `?appointmentId=${room.current.appointmentId}`
+            : ""
+        }`,
         method: "post",
         values: {},
         // See ResetPasswordCard: without it Spring answers 415.
         config: { headers: { "Content-Type": "application/json" } },
         successNotification: false,
+        errorNotification: billingErrorNotification,
       },
       {
         onSettled: () => {
@@ -132,7 +150,10 @@ export function ExamRoomBoard() {
   useEffect(() => {
     if (stale) setAsking(null);
   }, [stale]);
+  // The shared line (paid, no doctor yet) is where most people wait: it counts too.
+  const sharedQueue = board?.sharedQueue ?? [];
   const waitingTotal =
+    sharedQueue.length +
     rooms.reduce((sum, room) => sum + room.waiting.length, 0) +
     (board?.withoutRoom ?? []).reduce((sum, queue) => sum + queue.waiting.length, 0);
 
@@ -173,22 +194,35 @@ export function ExamRoomBoard() {
         </Card>
       )}
 
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {rooms.map((room) => (
-          <RoomCard
-            key={room.id}
-            room={room}
-            canOperate={canOperate?.can ?? false}
-            canExamine={canExamine?.can ?? false}
-            pending={pending[room.id] ?? null}
-            onAction={(action) =>
-              action === "finish" || action === "pass-over" || action === "no-show"
-                ? setAsking({ room, action })
-                : act(room, action)
-            }
-          />
-        ))}
-      </div>
+      {byDepartment(rooms).map(([department, group]) => (
+        <section key={department ?? "none"} className="flex flex-col gap-3">
+          <div className="flex items-baseline gap-3">
+            <h2 className="text-lg font-semibold">{department ? `Khoa ${department}` : "Phòng chưa thuộc khoa"}</h2>
+            <span className="text-muted-foreground text-sm">
+              {group.filter((r) => r.status === "occupied").length} / {group.length} phòng đang khám ·{" "}
+              {group.reduce((sum, r) => sum + r.waiting.length, 0) +
+                (department ? sharedQueue.filter((visit) => visit.department === department).length : 0)}{" "}
+              người chờ
+            </span>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {group.map((room) => (
+              <RoomCard
+                key={room.id}
+                room={room}
+                canOperate={canOperate?.can ?? false}
+                canExamine={canExamine?.can ?? false}
+                pending={pending[room.id] ?? null}
+                onAction={(action) =>
+                  action === "finish" || action === "pass-over" || action === "no-show"
+                    ? setAsking({ room, action })
+                    : act(room, action)
+                }
+              />
+            ))}
+          </div>
+        </section>
+      ))}
 
       <ConfirmDecision
         asking={asking}
@@ -237,6 +271,8 @@ export function ExamRoomBoard() {
                 <Link to={`/appointments/show/${visit.appointmentId}`} className="min-w-0 flex-1 truncate hover:underline">
                   {visit.patientName}
                 </Link>
+                {visit.department && <Badge variant="outline">{visit.department}</Badge>}
+                <span className="text-muted-foreground text-xs tabular-nums">{clockTime(visit.checkedInAt)}</span>
               </li>
             ))}
           </ol>
@@ -388,7 +424,7 @@ function RoomCard({
   );
 }
 
-function WaitingList({ visits }: { visits: BoardVisit[] }) {
+export function WaitingList({ visits }: { visits: BoardVisit[] }) {
   if (visits.length === 0) {
     return <span className="text-muted-foreground text-sm">Không có ai.</span>;
   }
@@ -400,7 +436,7 @@ function WaitingList({ visits }: { visits: BoardVisit[] }) {
           <span className="min-w-0 flex-1 truncate">{visit.patientName}</span>
           {visit.returned ? (
             <span className="text-info-text text-xs font-medium">
-              {visit.referredBy ? `Chuyển từ ${visit.referredBy}` : "Quay lại đọc kết quả"}
+              {visit.referredBy ? `Chuyển từ ${visit.referredBy}` : "Đã quay lại · chờ khám tiếp"}
             </span>
           ) : visit.passedOver ? (
             <span className="text-warning-text text-xs">Đã gọi, vắng</span>
@@ -436,7 +472,7 @@ const DECISIONS: Record<Decision, { title: (name: string) => string; text: strin
  * the visit's encounter: closing a visit nobody wrote up leaves the patient
  * with no result and no bill, which is worth saying before, not after.
  */
-function ConfirmDecision({
+export function ConfirmDecision({
   asking,
   onClose,
   onConfirm,
@@ -494,7 +530,7 @@ function ConfirmDecision({
 }
 
 /** Patients out of the room for ordered services or another doctor, and how far along they are. */
-function AwayList({ visits }: { visits: AwayVisit[] }) {
+export function AwayList({ visits }: { visits: AwayVisit[] }) {
   if (visits.length === 0) return null;
   return (
     <div className="flex flex-col gap-1.5">

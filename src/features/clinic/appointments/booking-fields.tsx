@@ -1,9 +1,11 @@
 import { useEffect, useMemo } from "react";
-import { useList, useSelect } from "@refinedev/core";
+import { useList } from "@refinedev/core";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { useFormContext, useWatch, type Control } from "react-hook-form";
 
 import { Input } from "@/shared/ui/input";
+import { Textarea } from "@/shared/ui/textarea";
 import {
   Select,
   SelectContent,
@@ -18,7 +20,9 @@ import {
   FormLabel,
   FormMessage,
 } from "@/shared/ui/form";
-import type { Clinic } from "@/domains/clinic/types";
+import type { PublicClinic } from "@/domains/public-site/types";
+import { publicGet, publicRetry } from "@/shared/api/public";
+import { SPECIALTY_OPTIONS } from "@/domains/employee/types";
 import type { Profile } from "@/domains/profile/types";
 import { profileKind, relativesFull } from "@/domains/profile/types";
 import type { BookingFormValues } from "./booking";
@@ -61,6 +65,9 @@ export function BookingFields({
     [profilesResult?.data]
   );
   const patient = profiles.find((profile) => String(profile.id) === patientId);
+  // KAN-69: the API's `complete` now also asks for the ID number; checked here too so the
+  // form says it before the API has to.
+  const patientIncomplete = Boolean(patient) && (!patient?.complete || !patient?.nationalId?.trim());
 
   // The owner themselves until somebody chooses otherwise.
   useEffect(() => {
@@ -70,12 +77,17 @@ export function BookingFields({
     }
   }, [forOwnAccount, profiles, getValues, setValue]);
 
-  const { options: clinicOptions } = useSelect<Clinic>({
-    resource: "clinics",
-    optionLabel: "name",
-    optionValue: "id",
-    pagination: { mode: "off" },
+  const { data: activeClinics = [], isSuccess: clinicsLoaded } = useQuery({
+    queryKey: ["public", "clinics"],
+    queryFn: () => publicGet<PublicClinic[]>("clinics"),
+    retry: publicRetry,
+    staleTime: 0,
+    refetchInterval: 10_000,
   });
+  const clinicOptions = useMemo(
+    () => activeClinics.map((clinic) => ({ label: clinic.name, value: clinic.id })),
+    [activeClinics],
+  );
 
   // Most deployments have one clinic; asking somebody to choose from a list
   // of one is a step for nothing.
@@ -85,21 +97,37 @@ export function BookingFields({
     }
   }, [clinicOptions, getValues, setValue]);
 
+  // A clinic may stop operating while this booking form is already open.
+  // Drop its selection and date as soon as the active-only list refreshes.
+  useEffect(() => {
+    if (!clinicId || !clinicsLoaded) return;
+    if (!activeClinics.some((clinic) => clinic.id === clinicId)) {
+      setValue("clinicId", "", { shouldValidate: true });
+      setValue("appointmentDate", "", { shouldValidate: true });
+    }
+  }, [activeClinics, clinicId, clinicsLoaded, setValue]);
 
-  const { doctors, isLoading: doctorsLoading } = useClinicDoctors(
+
+  const { doctors, isLoading: doctorsLoading, isError: doctorsError } = useClinicDoctors(
     clinicId,
     date
   );
   // Whether the day can be had at all, counted as the API will count it when the visit is registered.
   const clinicDay = useClinicDay(clinicId || undefined, date || undefined);
-  const dayKnown = Boolean(date && clinicId) && !doctorsLoading && !clinicDay.isLoading;
-  const dayClosed = dayKnown && !clinicDay.open ? closedDayReason(doctors, date, clinicToday()) : null;
+  // A lookup that failed says nothing about the day: it is not "no doctor".
+  const dayFailed = Boolean(date && clinicId) && (doctorsError || clinicDay.isError);
+  const dayKnown = Boolean(date && clinicId) && !dayFailed && !doctorsLoading && !clinicDay.isLoading;
+  const dayClosed = dayFailed
+    ? "Chưa tải được lịch khám của ngày này. Vui lòng thử lại sau."
+    : dayKnown && !clinicDay.open
+      ? closedDayReason(doctors, date, clinicToday())
+      : null;
   // Said on the date field as soon as it is known, not first on pressing the button.
   useEffect(() => {
-    if (dayKnown) {
+    if (dayKnown || dayFailed) {
       void trigger("appointmentDate");
     }
-  }, [dayKnown, dayClosed, trigger]);
+  }, [dayKnown, dayFailed, dayClosed, trigger]);
 
   return (
     <>
@@ -110,15 +138,17 @@ export function BookingFields({
           rules={{
             required: "Vui lòng chọn người tới khám",
             validate: () =>
-              patient?.complete !== false ||
-              "Hồ sơ này chưa có ngày sinh và giới tính",
+              !patientIncomplete ||
+              "Hồ sơ này chưa có đủ ngày sinh, giới tính và số CCCD",
           }}
           render={({ field }) => (
             <FormItem className="md:col-span-8">
-              <FormLabel>Người tới khám</FormLabel>
+              <FormLabel>
+                Người tới khám <span className="text-destructive" aria-hidden="true">*</span>
+              </FormLabel>
               <Select onValueChange={field.onChange} value={field.value ?? ""}>
                 <FormControl>
-                  <SelectTrigger className="w-full">
+                  <SelectTrigger className="w-full" aria-required="true">
                     <SelectValue placeholder="Chọn người tới khám" />
                   </SelectTrigger>
                 </FormControl>
@@ -131,9 +161,9 @@ export function BookingFields({
                 </SelectContent>
               </Select>
               <p className="text-muted-foreground text-sm">
-                {patient && !patient.complete ? (
+                {patient && patientIncomplete ? (
                   <>
-                    Hồ sơ này chưa có ngày sinh và giới tính.{" "}
+                    Hồ sơ này chưa có đủ ngày sinh, giới tính và số CCCD.{" "}
                     <Link
                       to={`/my-profiles/edit/${patient.id}`}
                       className="text-foreground underline"
@@ -168,10 +198,12 @@ export function BookingFields({
           rules={{ required: "Vui lòng chọn phòng khám" }}
           render={({ field }) => (
             <FormItem className="md:col-span-8">
-              <FormLabel>Phòng khám</FormLabel>
+              <FormLabel>
+                Phòng khám <span className="text-destructive" aria-hidden="true">*</span>
+              </FormLabel>
               <Select onValueChange={field.onChange} value={field.value ?? ""}>
                 <FormControl>
-                  <SelectTrigger className="w-full">
+                  <SelectTrigger className="w-full" aria-required="true">
                     <SelectValue placeholder="Chọn phòng khám" />
                   </SelectTrigger>
                 </FormControl>
@@ -193,15 +225,46 @@ export function BookingFields({
       )}
       <FormField
         control={control}
+        name="department"
+        rules={{ required: "Vui lòng chọn khoa khám" }}
+        render={({ field }) => (
+          <FormItem className="md:col-span-8">
+            <FormLabel>
+              Khám khoa <span className="text-destructive" aria-hidden="true">*</span>
+            </FormLabel>
+            <Select onValueChange={field.onChange} value={field.value ?? ""}>
+              <FormControl>
+                <SelectTrigger className="w-full" aria-label="Khám khoa" aria-required="true">
+                  <SelectValue placeholder="Chọn khoa khám" />
+                </SelectTrigger>
+              </FormControl>
+              <SelectContent>
+                {SPECIALTY_OPTIONS.map((option) => (
+                  <SelectItem key={option} value={option}>
+                    {option}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-muted-foreground text-sm">Bệnh nhân được gọi vào một phòng của khoa này.</p>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+      <FormField
+        control={control}
         name="appointmentDate"
         rules={{ required: "Vui lòng chọn ngày", validate: () => dayClosed ?? true }}
         render={({ field }) => (
           <FormItem className="md:col-span-3">
-            <FormLabel>Ngày khám</FormLabel>
+            <FormLabel>
+              Ngày khám <span className="text-destructive" aria-hidden="true">*</span>
+            </FormLabel>
             <FormControl>
               <Input
                 {...field}
                 type="date"
+                required
                 min={clinicToday()}
                 value={field.value ?? ""}
                 readOnly={todayOnly}
@@ -212,7 +275,7 @@ export function BookingFields({
         )}
       />
       {/* Only when the day cannot be had; it takes no row otherwise. */}
-      {dayClosed && (
+      {dayClosed && !dayFailed && (
         <OpenDayChoices
           days={clinicDay.others}
           onPick={
@@ -234,14 +297,18 @@ export function BookingFields({
         rules={{
           validate: (value) =>
             value.trim() !== "" || "Vui lòng nhập lý do khám",
-          maxLength: { value: 255, message: "Tối đa 255 ký tự" },
+          maxLength: { value: 500, message: "Tối đa 500 ký tự" },
         }}
         render={({ field }) => (
           <FormItem className="md:col-span-8">
-            <FormLabel>Lý do khám</FormLabel>
+            <FormLabel>
+              Lý do khám <span className="text-destructive" aria-hidden="true">*</span>
+            </FormLabel>
             <FormControl>
-              <Input
+              <Textarea
                 {...field}
+                required
+                rows={3}
                 value={field.value ?? ""}
                 placeholder="Theo dõi sức khỏe định kỳ"
               />

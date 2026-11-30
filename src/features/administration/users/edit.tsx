@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useForm } from "@refinedev/react-hook-form";
 import { useNavigate } from "react-router";
 
-import { EditView, EditViewHeader } from "@/shared/components/views/edit-view";
+import { EditView, EditViewHeader, reloadSaved } from "@/shared/components/views/edit-view";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
@@ -34,7 +34,7 @@ import {
   TabsList,
   TabsTrigger,
 } from "@/shared/components/tabs/tabs";
-import { formatDateTime } from "@/shared/lib/format";
+import { formatDateTime, formatVietnamesePhone } from "@/shared/lib/format";
 import { ResetPasswordCard } from "./reset-password-card";
 import {
   ROLE_ORIGIN_HINT,
@@ -61,7 +61,19 @@ export const UserEdit = () => {
     refineCore: { onFinish, query },
     ...form
   } = useForm({
-    refineCoreProps: {},
+    refineCoreProps: {
+      // Shown as people write it (0…), as on the detail screen (KAN-55). Done on the
+      // loaded record itself: Refine writes it into the fields after any reset here.
+      // The API accepts either spelling and compares them normalised.
+      queryOptions: {
+        select: (result) => {
+          const record = result.data as User | undefined;
+          return record?.phone
+            ? { ...result, data: { ...record, phone: formatVietnamesePhone(record.phone) } }
+            : result;
+        },
+      },
+    },
   });
 
   const user = query?.data?.data as User | undefined;
@@ -70,29 +82,23 @@ export const UserEdit = () => {
   /**
    * Fill the form from the record, in one go.
    *
-   * `roles` has no field of its own any more (it is shown, not picked), so the
-   * per-field fill would skip it and Save would send no roles. `reset` writes
-   * the whole record into the form, so the account's roles go back unchanged.
-   * `keepDirtyValues` stops a refetch from throwing away edits in progress.
+   * `reset` writes the whole record into the form; `keepDirtyValues` stops a
+   * refetch from throwing away edits in progress.
    */
   const { reset } = form;
   useEffect(() => {
     if (!user) return;
-    reset(user, { keepDirtyValues: true });
+    reset({ ...user, phone: formatVietnamesePhone(user.phone) }, { keepDirtyValues: true });
   }, [user, reset]);
 
   function onSubmit(values: Record<string, unknown>) {
-    // `roles` arrives from the API as full objects and goes back as `{ id }`
-    // refs. The API ignores the extra keys, but trimming them keeps the request
-    // an honest statement of what is being changed.
-    const roles = Array.isArray(values.roles)
-      ? (values.roles as { id: number }[]).map((role) => ({ id: role.id }))
-      : values.roles;
-
-    onFinish({
-      ...values,
-      roles,
-    });
+    // `roles` is shown, not edited, here, so it is left out: the API reads an
+    // absent `roles` as "unchanged". Sending the loaded copy back would be
+    // refused (403) the moment someone else changed the roles meanwhile, and
+    // the name/phone edit would be lost with it.
+    const payload = { ...values };
+    delete payload.roles;
+    onFinish(payload);
   }
 
   const status = user?.status;
@@ -100,7 +106,7 @@ export const UserEdit = () => {
 
   return (
     <EditView>
-      <EditViewHeader />
+      <EditViewHeader onRefresh={() => void reloadSaved(query, form)} />
 
       <Tabs value={tab} onValueChange={setTab} className="min-w-0 gap-4">
         <TabsList>
@@ -135,11 +141,13 @@ export const UserEdit = () => {
                     }}
                     render={({ field }) => (
                       <FormItem className="md:col-span-4">
-                        <FormLabel>Số điện thoại</FormLabel>
+                        <FormLabel>Số điện thoại <span className="text-destructive" aria-hidden="true">*</span></FormLabel>
                         <FormControl>
                           <Input
                             {...field}
                             type="tel"
+                            aria-required="true"
+                            placeholder="Nhập số điện thoại"
                             inputMode="tel"
                             value={field.value ?? ""}
                             className="font-mono"
@@ -169,6 +177,7 @@ export const UserEdit = () => {
                           <Input
                             {...field}
                             type="email"
+                            placeholder="Nhập địa chỉ email (không bắt buộc)"
                             value={field.value ?? ""}
                           />
                         </FormControl>
@@ -183,9 +192,9 @@ export const UserEdit = () => {
                     rules={{ required: "Vui lòng nhập họ và tên" }}
                     render={({ field }) => (
                       <FormItem className="md:col-span-4">
-                        <FormLabel>Họ và tên</FormLabel>
+                        <FormLabel>Họ và tên <span className="text-destructive" aria-hidden="true">*</span></FormLabel>
                         <FormControl>
-                          <Input {...field} value={field.value ?? ""} />
+                          <Input {...field} aria-required="true" value={field.value ?? ""} placeholder="Nhập họ và tên" />
                         </FormControl>
                         <FormMessage />
                       </FormItem>

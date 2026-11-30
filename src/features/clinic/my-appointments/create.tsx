@@ -39,14 +39,15 @@ export const MyAppointmentCreate = () => {
   function onSubmit(values: BookingFormValues) {
     // With whom, which day and why only: neither the customer nor an internal
     // note is the customer's to set.
-    onFinish(toBookingPayload(values) as never);
+    // Returned, so the button stays disabled until the API answers: one click, one registration.
+    return onFinish(toBookingPayload(values) as never);
   }
 
   return (
     <CreateView>
       <CreateViewHeader title="Đăng ký khám" />
       <Form {...form}>
-        <form onSubmit={form.handleSubmit(onSubmit)} className="min-w-0">
+        <form noValidate onSubmit={form.handleSubmit(onSubmit)} className="min-w-0">
           <SectionedFormPanel>
             <FormSection
               title="Đăng ký khám"

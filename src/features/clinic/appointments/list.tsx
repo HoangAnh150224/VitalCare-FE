@@ -12,6 +12,7 @@ import {
 } from "@/shared/components/data-table/data-table";
 import { DataTableQuickFilter } from "@/shared/components/data-table/data-table-quick-filter";
 import { ListToolbar, ListView, ListViewHeader } from "@/shared/components/views/list-view";
+import { ExcelTableExport } from "@/shared/components/data-table/excel-export";
 import { ShowButton } from "@/shared/components/buttons/show";
 import { Badge } from "@/shared/ui/badge";
 import type { Appointment } from "@/domains/appointment/types";
@@ -28,6 +29,12 @@ import { formatLocalDate, formatLocalTime } from "@/shared/lib/format";
 import { useClinicOptions } from "../clinics/use-clinic-options";
 import { AppointmentActions } from "./appointment-actions";
 import { clinicToday } from "./clinic-day";
+
+/** Keep exported dates readable in Excel without relying on locale parsing. */
+function appointmentDateLabel(date: string, time: string | null): string {
+  const [year, month, day] = date.split("-");
+  return `${day}/${month}/${year}${time ? ` ${time.slice(0, 5)}` : ""}`;
+}
 
 /** Monday and Sunday of the clinic's current week, `YYYY-MM-DD`: the list opens on "this week". */
 function thisWeek(): [string, string] {
@@ -65,6 +72,8 @@ export const AppointmentList = ({ clinicId, readOnly = false, resource = "appoin
   const { data: canCheckIn } = useCan({ resource: "appointments", action: "check_in" });
   const clinics = useClinicOptions();
   const [[from, to], setRange] = useState(thisWeek);
+  // As the revenue report: a start after the end is said, not answered with an empty list.
+  const validRange = from <= to;
   const columns = React.useMemo(() => {
     const columnHelper = createColumnHelper<Appointment>();
 
@@ -107,6 +116,9 @@ export const AppointmentList = ({ clinicId, readOnly = false, resource = "appoin
       columnHelper.display({
         id: "customer",
         enableResizing: true,
+        // Wide enough for "phone · customer code · Chưa kích hoạt" on one line:
+        // at the 150px default the cell cut the line off after the phone (KAN-120).
+        size: 300,
         header: "Khách hàng",
         enableSorting: false,
         cell: ({ row }) => {
@@ -117,7 +129,7 @@ export const AppointmentList = ({ clinicId, readOnly = false, resource = "appoin
                 {customer.fullName}
               </Link>
               <span className="text-muted-foreground font-mono text-xs">
-                {customer.phone} · {customer.customerCode}
+                {customer.phone ?? "—"} · {customer.customerCode}
                 {customer.status === "neutral" && (
                   <span className="ms-1 font-sans">
                     · {CUSTOMER_STATUS_LABELS.neutral}
@@ -205,6 +217,8 @@ export const AppointmentList = ({ clinicId, readOnly = false, resource = "appoin
           { field: "appointmentDate", operator: "lte" as const, value: to },
         ],
       },
+      // A range turned backwards shows nothing, not the last good range's rows under its error.
+      queryOptions: { enabled: validRange, ...(validRange ? {} : { placeholderData: undefined }) },
     },
   });
 
@@ -212,8 +226,7 @@ export const AppointmentList = ({ clinicId, readOnly = false, resource = "appoin
     <ListView>
       <ListViewHeader
         resource="appointments"
-        canCreate={readOnly ? false : undefined}
-        createLabel="Đăng ký khám"
+        canCreate={false}
         description="Các lượt đăng ký khám của phòng khám. Tiếp nhận một khách chưa kích hoạt sẽ đồng thời kích hoạt hồ sơ bệnh nhân."
         actions={
           canCheckIn?.can && !readOnly ? (
@@ -255,6 +268,7 @@ export const AppointmentList = ({ clinicId, readOnly = false, resource = "appoin
                     title="Từ ngày"
                     className="w-40"
                     value={from}
+                    max={to}
                     onChange={(event) => setRange([event.target.value || thisWeek()[0], to])}
                   />
                   <Input
@@ -263,11 +277,36 @@ export const AppointmentList = ({ clinicId, readOnly = false, resource = "appoin
                     title="Đến ngày"
                     className="w-40"
                     value={to}
+                    min={from}
                     onChange={(event) => setRange([from, event.target.value || thisWeek()[1]])}
                   />
-                  <DataTableQuickFilter table={table} />
+                  <DataTableQuickFilter
+                    table={table}
+                    placeholder="Tìm theo tên, SĐT, mã hồ sơ, giấy tờ định danh hoặc mã đặt khám..."
+                  />
+                  {!validRange && (
+                    <p className="text-destructive w-full text-sm">
+                      Vui lòng chọn khoảng ngày hợp lệ, ngày bắt đầu không sau ngày kết thúc.
+                    </p>
+                  )}
                 </div>
               }
+              exportAction={<ExcelTableExport
+                table={table}
+                resource={resource}
+                title="Danh sách lượt khám"
+                columns={[
+                  { label: "Số khám", width: 12, value: (row: Appointment) => formatQueueNumber(row.queueNumber) },
+                  { label: "Ngày khám", width: 20, value: (row: Appointment) => appointmentDateLabel(row.appointmentDate, row.startTime) },
+                  { label: "Mã đặt khám", width: 20, value: (row: Appointment) => formatBookingCode(row.bookingCode) },
+                  { label: "Khách hàng", width: 30, value: (row: Appointment) => row.customer.fullName },
+                  { label: "Số điện thoại", width: 18, value: (row: Appointment) => row.customer.phone },
+                  { label: "Bác sĩ", width: 28, value: (row: Appointment) => row.doctor?.fullName ?? "Xếp khi gọi vào phòng" },
+                  { label: "Phòng khám", width: 28, value: (row: Appointment) => row.clinic.name },
+                  { label: "Lý do", width: 42, value: (row: Appointment) => row.reason ?? "—" },
+                  { label: "Trạng thái", width: 32, value: (row: Appointment) => APPOINTMENT_STATUS_LABELS[row.status] ?? row.status },
+                ]}
+              />}
             />
           </>
         }

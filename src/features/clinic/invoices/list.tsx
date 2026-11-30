@@ -1,9 +1,6 @@
-import { useCan } from "@refinedev/core";
 import { useTable } from "@refinedev/react-table";
 import { createColumnHelper } from "@tanstack/react-table";
-import { ChartColumnIcon } from "lucide-react";
 import React from "react";
-import { Link } from "react-router";
 
 import { actionsColumnWidth, DataTable, RESIZABLE_COLUMN_DEFAULTS } from "@/shared/components/data-table/data-table";
 import { DataTableQuickFilter } from "@/shared/components/data-table/data-table-quick-filter";
@@ -14,9 +11,9 @@ import {
 } from "@/shared/components/data-table/data-table-advanced-filter";
 import { ListToolbar, ListView, ListViewHeader } from "@/shared/components/views/list-view";
 import { ShowButton } from "@/shared/components/buttons/show";
-import { Button } from "@/shared/ui/button";
 import type { Invoice } from "@/domains/billing/types";
-import { INVOICE_STATUS_OPTIONS } from "@/domains/billing/types";
+import { INVOICE_STATUS_OPTIONS, INVOICE_STATUS_LABELS, INVOICE_KIND_LABELS, PAYMENT_METHOD_LABELS } from "@/domains/billing/types";
+import { ExcelTableExport } from "@/shared/components/data-table/excel-export";
 import { formatDateTime, formatMoney } from "@/shared/lib/format";
 import { InvoiceStatusBadge } from "./invoice-lines";
 
@@ -26,7 +23,6 @@ const FILTER_FIELDS: AdvancedFilterField[] = [
 
 /** The clinic's bills, newest first (Report 1 FE-23). A bill is issued when a visit is concluded. */
 export const InvoiceList = () => {
-  const { data: canReport } = useCan({ resource: "invoices", action: "report" });
   const columns = React.useMemo(() => {
     const col = createColumnHelper<Invoice>();
     return [
@@ -89,17 +85,7 @@ export const InvoiceList = () => {
       <ListViewHeader
         resource="invoices"
         canCreate={false}
-        description="Hóa đơn được lập khi bác sĩ hoàn tất lần khám, gồm phí khám và các dịch vụ đã làm."
-        actions={
-          canReport?.can && (
-            <Button asChild variant="outline">
-              <Link to="/invoices/report">
-                <ChartColumnIcon />
-                Báo cáo doanh thu
-              </Link>
-            </Button>
-          )
-        }
+        description="Phí khám được lập hóa đơn khi đăng ký khám, dịch vụ khi bác sĩ chỉ định — thanh toán trước khi vào hàng chờ hoặc làm dịch vụ."
       />
       <DataTable
         table={table}
@@ -107,7 +93,23 @@ export const InvoiceList = () => {
           <>
             <ListToolbar
               table={table}
-              search={<DataTableQuickFilter table={table} />}
+              exportAction={<ExcelTableExport<Invoice>
+                table={table} resource="invoices" title="Danh sách hóa đơn"
+                columns={[
+                  { label: "Số hóa đơn", width: 24, numFmt: "@", value: (r) => r.invoiceNumber },
+                  { label: "Ngày lập", width: 26, value: (r) => formatDateTime(r.issuedAt) },
+                  { label: "Loại hóa đơn", width: 24, value: (r) => INVOICE_KIND_LABELS[r.kind] ?? "—" },
+                  { label: "Mã bệnh nhân", width: 22, numFmt: "@", value: (r) => r.patient.customerCode },
+                  { label: "Bệnh nhân", width: 30, value: (r) => r.patient.fullName },
+                  { label: "Số điện thoại", width: 20, numFmt: "@", value: (r) => r.patient.phone?.replace(/^\+?84(?=\d{9}$)/, "0") ?? "—" },
+                  { label: "Cơ sở", width: 30, value: (r) => r.clinic?.name ?? "—" },
+                  { label: "Tổng tiền (đồng)", width: 23, numFmt: "#,##0", value: (r) => Number(r.totalAmount) },
+                  { label: "Trạng thái", width: 24, value: (r) => INVOICE_STATUS_LABELS[r.status] },
+                  { label: "Ngày thanh toán", width: 26, value: (r) => r.paidAt ? formatDateTime(r.paidAt) : "—" },
+                  { label: "Hình thức thanh toán thành công", width: 30, value: (r) => [...new Set((r.payments ?? []).filter((p) => p.status === "paid").map((p) => PAYMENT_METHOD_LABELS[p.method]))].join("\n") || "—" },
+                ]}
+              />}
+              search={<DataTableQuickFilter table={table} placeholder="Tìm theo số hóa đơn hoặc tên bệnh nhân..." />}
               filters={<DataTableAdvancedFilter table={table} fields={FILTER_FIELDS} />}
             />
             <DataTableFilterChips table={table} fields={FILTER_FIELDS} />

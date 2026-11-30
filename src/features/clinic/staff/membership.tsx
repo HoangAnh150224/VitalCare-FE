@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { kyInstance } from "@/shared/api/data";
+import { getAuthorities, getIdentity } from "@/shared/api/session";
 import { DetailPanel } from "@/shared/components/views/record-detail";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
@@ -39,12 +40,12 @@ const ACCESS_VARIANTS = { ALLOWED: "default", BY_PERMISSION: "secondary", NONE: 
 async function send(method: "post" | "put", url: string, json: unknown) {
   const response = await kyInstance(url, { method, json, throwHttpErrors: false });
   const body = await response.json().catch(() => null);
-  if (!response.ok) throw body;
+  if (!response.ok) throw { statusCode: response.status, body };
   return body;
 }
 
 /** The server's refusals here, in Vietnamese. */
-function membershipErrorText(body: unknown): string {
+export function membershipErrorText(body: unknown): string {
   const text = JSON.stringify(body ?? "");
   if (/visits to see/.test(text)) return "Nhân viên còn lượt khám chưa xong tại cơ sở này. Chuyển các lượt khám cho người khác trước.";
   if (/already work at this clinic/.test(text)) return "Nhân viên đang làm ở cơ sở này rồi.";
@@ -54,8 +55,12 @@ function membershipErrorText(body: unknown): string {
   if (/at least one role/.test(text)) return "Chọn ít nhất một vai trò.";
   if (/Your own roles/.test(text)) return "Không tự đổi vai trò của chính mình; nhờ quản trị khác.";
   if (/Only the system administrator/.test(text)) return "Chỉ quản trị hệ thống mới cấp hoặc gỡ vai trò Quản trị phòng khám.";
-  if (/Only the clinic administrator/.test(text)) return "Vai trò Bác sĩ và Lễ tân do quản trị phòng khám cấp.";
+  if (/roles in their own clinic/.test(text)) return "Chỉ quản trị của chính phòng khám này mới quản lý được vai trò của nhân viên.";
+  if (/Only the clinic administrator gives/.test(text)) return "Vai trò Bác sĩ và Lễ tân do quản trị phòng khám cấp.";
   if (/last active administrator|no active administrator/.test(text)) return "Không thể gỡ quản trị viên cuối cùng.";
+  if (typeof body === "object" && body !== null && "statusCode" in body && body.statusCode === 403) {
+    return "Bạn không có quyền thay đổi vai trò này. Vai trò Bác sĩ và Lễ tân cần quyền quản lý nhân viên.";
+  }
   return "Không lưu được. Thử lại sau.";
 }
 
@@ -69,6 +74,7 @@ export function MembershipPanel({ employee }: { employee: Employee }) {
   const invalidate = useInvalidate();
   const [mode, setMode] = useState<"end" | "move" | null>(null);
   const [reason, setReason] = useState("");
+  const [reasonError, setReasonError] = useState<string | null>(null);
   const [clinicId, setClinicId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const key = ["staff_memberships", employee.id];
@@ -94,6 +100,7 @@ export function MembershipPanel({ employee }: { employee: Employee }) {
       setClinicId("");
       setError(null);
       void queryClient.invalidateQueries({ queryKey: key });
+      void invalidate({ resource: "audit_logs", invalidates: ["list", "many"] });
       void invalidate({ resource: "employees", invalidates: ["detail", "list"], id: employee.id });
     },
     onError: (e) => setError(membershipErrorText(e)),
@@ -137,7 +144,7 @@ export function MembershipPanel({ employee }: { employee: Employee }) {
             ))}
           </TableBody>
         </Table>
-        {active && mode === null && (
+        {employee.status === "active" && active && mode === null && (
           <div className="flex flex-wrap gap-2">
             {canMove?.can && (
               <Button size="sm" variant="outline" onClick={() => setMode("move")}>
@@ -151,7 +158,7 @@ export function MembershipPanel({ employee }: { employee: Employee }) {
             )}
           </div>
         )}
-        {mode && (
+        {employee.status === "active" && mode && (
           <div className="flex flex-col gap-3 rounded-lg border p-3">
             {mode === "move" && (
               <div className="flex flex-col gap-1.5">
@@ -171,19 +178,23 @@ export function MembershipPanel({ employee }: { employee: Employee }) {
               </div>
             )}
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="membership-reason">Lý do</Label>
+              <Label htmlFor="membership-reason">Lý do <span className="text-destructive">*</span></Label>
               <Input
                 id="membership-reason"
                 value={reason}
                 maxLength={500}
-                onChange={(e) => setReason(e.target.value)}
+                aria-required={true}
+                aria-invalid={Boolean(reasonError)}
+                aria-describedby={reasonError ? "membership-reason-error" : undefined}
+                onChange={(e) => { setReason(e.target.value); setReasonError(null); }}
                 placeholder={mode === "move" ? "Điều chuyển công tác" : "Nghỉ việc"}
               />
+              {reasonError && <p id="membership-reason-error" role="alert" className="text-destructive text-sm">{reasonError}</p>}
             </div>
             <p className="text-muted-foreground text-xs">
               {mode === "move"
                 ? "Nhân viên rời các nhóm chăm sóc ở cơ sở hiện tại và ca làm việc bỏ gán phòng; cơ sở mới tự xếp lại."
-                : "Nhân viên rời mọi nhóm chăm sóc và không đăng nhập được nữa."}
+                : "Hồ sơ chuyển sang Đã nghỉ và vẫn hiển thị trong danh sách. Quản trị viên đã nghỉ không thể chỉnh sửa. Nhân viên rời mọi nhóm chăm sóc và không đăng nhập được nữa."}
             </p>
             {error && (
               <p role="alert" className="text-destructive text-sm">
@@ -194,11 +205,18 @@ export function MembershipPanel({ employee }: { employee: Employee }) {
               <Button
                 size="sm"
                 disabled={act.isPending || (mode === "move" && !clinicId)}
-                onClick={() => act.mutate()}
+                onClick={() => {
+                  if (!reason.trim()) {
+                    setReasonError(mode === "move" ? "Vui lòng nhập lý do chuyển cơ sở." : "Vui lòng nhập lý do kết thúc thành viên.");
+                    return;
+                  }
+                  setReasonError(null);
+                  act.mutate();
+                }}
               >
                 {mode === "move" ? "Xác nhận chuyển" : "Xác nhận kết thúc"}
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => (setMode(null), setError(null))}>
+              <Button size="sm" variant="ghost" onClick={() => { setMode(null); setError(null); setReasonError(null); }}>
                 Huỷ
               </Button>
             </div>
@@ -216,11 +234,17 @@ export function MembershipPanel({ employee }: { employee: Employee }) {
 export function ClinicRolesPanel({ employeeId }: { employeeId: number }) {
   const { data: canRead } = useCan({ resource: "clinic_roles", action: "list" });
   const { data: canWrite } = useCan({ resource: "clinic_roles", action: "edit" });
-  const { data: canMove } = useCan({ resource: "staff_memberships", action: "transfer" });
+  const systemAdmin = getAuthorities()?.roles.includes("ADMIN") ?? false;
   // Clinic roles other than Quản trị phòng khám are given by whoever runs the clinic's staff.
-  const { data: canStaff } = useCan({ resource: "employees", action: "edit" });
+  const canManageStaffRoles = systemAdmin || ((getAuthorities()?.roles.includes("CLINIC_ADMIN") ?? false) && (getAuthorities()?.permissions.includes("employees:write") ?? false));
+  const { data: employee } = useQuery({
+    queryKey: ["clinic-role-employee", employeeId],
+    queryFn: () => kyInstance.get(`employees/${employeeId}`).json<Employee>(),
+  });
+  const ownAccount = employee?.userId === getIdentity()?.id;
   const { open: notify } = useNotification();
   const queryClient = useQueryClient();
+  const invalidate = useInvalidate();
   const [draft, setDraft] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { data: catalogue } = useQuery({
@@ -242,6 +266,8 @@ export function ClinicRolesPanel({ employeeId }: { employeeId: number }) {
       setDraft(null);
       setError(null);
       void queryClient.invalidateQueries({ queryKey: key });
+      void invalidate({ resource: "audit_logs", invalidates: ["list", "many"] });
+      void invalidate({ resource: "employees", invalidates: ["detail", "list"], id: employeeId });
     },
     onError: (e) => setError(membershipErrorText(e)),
   });
@@ -250,10 +276,18 @@ export function ClinicRolesPanel({ employeeId }: { employeeId: number }) {
   const groups = Object.keys(catalogue?.[0]?.access ?? {});
   const toggle = (code: string, on: boolean) =>
     setDraft(on ? [...roles, code] : roles.filter((c) => c !== code));
+  const added = roles.filter((code) => !held?.roles.includes(code));
+  const removed = (held?.roles ?? []).filter((code) => !roles.includes(code));
+  const roleNames = (codes: string[]) => codes.map((code) => catalogue?.find((role) => role.code === code)?.name ?? code).join(", ");
 
   return (
     <DetailPanel title="Vai trò tại phòng khám">
       <div className="flex flex-col gap-3 p-4" data-testid="clinic-roles-panel">
+        {!canManageStaffRoles && (
+          <p className="text-muted-foreground text-sm">
+            Vai trò Bác sĩ và Lễ tân do quản trị phòng khám quản lý. Bạn chỉ có thể cấp hoặc gỡ vai trò Quản trị phòng khám khi có quyền.
+          </p>
+        )}
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>
@@ -266,7 +300,11 @@ export function ClinicRolesPanel({ employeeId }: { employeeId: number }) {
             </TableHeader>
             <TableBody>
               {(catalogue ?? []).map((role) => {
-                const locked = !canWrite?.can || (role.adminOnly ? !canMove?.can : !canStaff?.can);
+                const reason = ownAccount ? "Không tự đổi vai trò của chính mình."
+                  : !canWrite?.can ? "Bạn không có quyền quản lý vai trò."
+                  : role.adminOnly && !systemAdmin ? "Chỉ Quản trị hệ thống được cấp/gỡ vai trò này."
+                  : !role.adminOnly && !canManageStaffRoles ? "Bạn không có quyền quản lý nhân viên." : "";
+                const locked = Boolean(reason) || !held || !employee || save.isPending;
                 return (
                   <TableRow key={role.code}>
                     <TableCell>
@@ -278,6 +316,7 @@ export function ClinicRolesPanel({ employeeId }: { employeeId: number }) {
                           onCheckedChange={(v) => toggle(role.code, v === true)}
                         />
                         <span className="font-medium">{role.name}</span>
+                        {reason && <span className="text-muted-foreground text-xs">{reason}</span>}
                       </label>
                     </TableCell>
                     {groups.map((g) => (
@@ -297,9 +336,15 @@ export function ClinicRolesPanel({ employeeId }: { employeeId: number }) {
           </p>
         )}
         {canWrite?.can && (
-          <Button className="w-fit" size="sm" disabled={!draft || save.isPending} onClick={() => save.mutate()}>
+          <>
+          {draft && <div className="rounded-md border p-3 text-sm" aria-live="polite">
+            <p>Thêm vai trò: {roleNames(added) || "Không có"}</p>
+            <p>Gỡ vai trò: {roleNames(removed) || "Không có"}</p>
+          </div>}
+          <Button className="w-fit" size="sm" disabled={ownAccount || !employee || !held || (!added.length && !removed.length) || save.isPending} onClick={() => save.mutate()}>
             Lưu vai trò
           </Button>
+          </>
         )}
       </div>
     </DetailPanel>

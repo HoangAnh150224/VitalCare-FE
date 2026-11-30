@@ -3,6 +3,7 @@
 import type { PropsWithChildren, ReactNode } from "react";
 
 import { ArrowLeftIcon } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   useBack,
   useNavigation,
@@ -42,6 +43,8 @@ type ShowViewHeaderProps = PropsWithChildren<{
   title?: string;
   /** False hides Edit for a record that can no longer change, whatever the permission says. */
   canEdit?: boolean;
+  /** False hides Delete when this detail screen is read-only. */
+  canDelete?: boolean;
   /** The page's own controls (issue a secret, run a simulation...), before Refresh/Edit/Delete. */
   actions?: ReactNode;
   wrapperClassName?: string;
@@ -52,12 +55,14 @@ export const ShowViewHeader = ({
   resource: resourceFromProps,
   title: titleFromProps,
   canEdit,
+  canDelete = true,
   actions,
   wrapperClassName,
   headerClassName,
 }: ShowViewHeaderProps) => {
   const back = useBack();
   const { list } = useNavigation();
+  const queryClient = useQueryClient();
 
   const getUserFriendlyName = useUserFriendlyName();
 
@@ -114,10 +119,13 @@ export const ShowViewHeader = ({
           className="flex shrink-0 flex-wrap items-center justify-end gap-2"
         >
           {actions}
+          {/* Every query on screen, not only the record: a detail page is made of panels that each
+              read their own data (vital signs, notes, orders...), and "Làm mới" means all of it. */}
           <RefreshButton
             variant="outline"
             recordItemId={recordItemId}
             resource={resourceName}
+            onRefresh={() => void queryClient.invalidateQueries({ type: "active" })}
           />
           {/*
             Edit is the page's primary action and carries the only solid fill
@@ -139,15 +147,17 @@ export const ShowViewHeader = ({
             put would leave the detail of a row that no longer exists — and the
             refetch that follows the invalidation would turn it into a 404.
           */}
-          <DeleteButton
-            variant="outline"
-            className="text-destructive hover:bg-destructive hover:text-destructive-foreground"
-            recordItemId={recordItemId}
-            resource={resourceName}
-            onSuccess={() => {
-              if (resourceName) list(resourceName);
-            }}
-          />
+          {canDelete && (
+            <DeleteButton
+              variant="outline"
+              className="text-destructive hover:bg-destructive hover:text-destructive-foreground"
+              recordItemId={recordItemId}
+              resource={resourceName}
+              onSuccess={() => {
+                if (resourceName) list(resourceName);
+              }}
+            />
+          )}
         </div>
       </div>
     </div>

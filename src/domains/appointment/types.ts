@@ -34,6 +34,8 @@ export type Appointment = {
   startTime: string | null;
   endTime: string | null;
   reason: string | null;
+  /** The department the visit is for ("Tim mạch", "Hô hấp"); null when none was asked. */
+  department?: string | null;
   status: AppointmentStatus;
   note: string | null;
   checkedInAt: string | null;
@@ -112,4 +114,12 @@ export const APPOINTMENT_STATUS_OPTIONS: { label: string; value: AppointmentStat
 /** A queue number as it is printed and called: at least two digits, `7` → `07`. */
 export function formatQueueNumber(value: number | null | undefined): string {
   return value == null ? "—" : String(value).padStart(2, "0");
+}
+
+/**
+ * What the patient reads in place of a queue number the visit does not carry (KAN-156; older and sample visits):
+ * said in words rather than a bare dash, and not as "not yet" once the visit is over.
+ */
+export function noQueueNumberLabel(status: AppointmentStatus | undefined): string {
+  return status === "completed" || status === "cancelled" || status === "no_show" ? "Không có số" : "Chưa có số";
 }

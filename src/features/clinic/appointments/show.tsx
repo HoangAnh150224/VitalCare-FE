@@ -7,8 +7,8 @@ import {
   useShow,
   useUpdate,
 } from "@refinedev/core";
-import { BanknoteIcon, PencilIcon, PrinterIcon } from "lucide-react";
-import { useState } from "react";
+import { BanknoteIcon, PencilIcon, PlusIcon, PrinterIcon } from "lucide-react";
+import { lazy, Suspense, useState } from "react";
 import { Link } from "react-router";
 
 import { API_URL } from "@/shared/api/constants";
@@ -61,6 +61,11 @@ import { CounterPaymentDialog } from "../invoices/counter-payment";
 import { InvoiceStatusBadge } from "../invoices/invoice-lines";
 import { newEncounterPath } from "@/domains/encounter/types";
 
+// Loaded on first visit, not with the app: it brings qrcode.react (see routes.tsx).
+const VisitTicket = lazy(() =>
+  import("./visit-ticket").then((m) => ({ default: m.VisitTicket }))
+);
+
 /** One registered visit: its queue number, what can be done to it, and the encounter it led to. */
 export const AppointmentShow = () => {
   const { result: record, query } = useShow<Appointment>({});
@@ -93,7 +98,8 @@ export const AppointmentShow = () => {
     record?.status === "booked" ||
     record?.status === "checked_in" ||
     record?.status === "ready_for_examination" ||
-    record?.status === "in_exam";
+    record?.status === "in_exam" ||
+    record?.status === "awaiting_results";
 
   const status = record?.status;
   const willActivate =
@@ -101,7 +107,31 @@ export const AppointmentShow = () => {
 
   return (
     <ShowView>
-      <ShowViewHeader />
+      <ShowViewHeader
+        actions={
+          /* The visit follows the check-in: open its encounter from here, beside Refresh.
+             Only once the fee is paid (BF-02): the API refuses an encounter before. */
+          record &&
+          record.paidAt &&
+          (record.status === "checked_in" ||
+            record.status === "ready_for_examination" ||
+            record.status === "in_exam") &&
+          canRecordEncounter?.can && (
+            <Button asChild>
+              <Link
+                to={newEncounterPath({
+                  customerId: record.customer.id,
+                  patientName: record.customer.fullName,
+                  appointmentId: record.id,
+                })}
+              >
+                <PlusIcon />
+                Tạo lần khám
+              </Link>
+            </Button>
+          )
+        }
+      />
 
       <Card className="py-4">
         <LoadingOverlay loading={isLoading}>
@@ -150,23 +180,6 @@ export const AppointmentShow = () => {
                   </Button>
                 )}
               </div>
-              {/* The visit follows the check-in: open its encounter from here. */}
-              {(record?.status === "checked_in" ||
-                record?.status === "ready_for_examination" ||
-                record?.status === "in_exam") &&
-                canRecordEncounter?.can && (
-                  <Button asChild variant="outline">
-                    <Link
-                      to={newEncounterPath({
-                        customerId: record.customer.id,
-                        patientName: record.customer.fullName,
-                        appointmentId: record.id,
-                      })}
-                    >
-                      Tạo lần khám
-                    </Link>
-                  </Button>
-                )}
             </div>
 
             <MetaStrip className="shrink-0">
@@ -282,6 +295,9 @@ export const AppointmentShow = () => {
             <DetailRow label="Phòng khám">
               {record?.clinic.name ?? <EmptyValue />}
             </DetailRow>
+            <DetailRow label="Khám khoa">
+              {record?.department ?? <EmptyValue />}
+            </DetailRow>
             <DetailRow label="Lý do">
               {record?.reason ?? <EmptyValue />}
             </DetailRow>
@@ -335,6 +351,13 @@ export const AppointmentShow = () => {
           </DetailList>
         </DetailPanel>
       </div>
+
+      {/* Print-only: what "In phiếu khám" puts on paper instead of this screen. */}
+      {record?.status === "ready_for_examination" && (
+        <Suspense fallback={null}>
+          <VisitTicket appointment={record} />
+        </Suspense>
+      )}
 
       {record && editing && (
         <EditVisitDialog
@@ -506,7 +529,7 @@ function EditVisitDialog({
             <Label htmlFor="visit-reason">Lý do khám</Label>
             <Input
               id="visit-reason"
-              maxLength={255}
+              maxLength={500}
               value={reason}
               onChange={(event) => setReason(event.target.value)}
             />

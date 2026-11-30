@@ -27,8 +27,8 @@ type NotificationDetail = Notification & {
 const LEVEL_LABELS: Record<Notification["level"], string> = {
   INFO: "Thông tin",
   SUCCESS: "Thành công",
-  WARNING: "Cần chú ý",
-  ERROR: "Khẩn",
+  WARNING: "Cảnh báo",
+  ERROR: "Khẩn cấp",
 };
 
 const LEVEL_VARIANTS = {
@@ -45,6 +45,7 @@ const TYPE_LABELS: Record<string, string> = {
   chat: "Tin nhắn",
   alert: "Cảnh báo sức khỏe",
   device: "Thiết bị",
+  assignment: "Phân công theo dõi",
 };
 
 /**

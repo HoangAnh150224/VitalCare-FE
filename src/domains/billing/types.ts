@@ -32,8 +32,8 @@ export const SERVICE_CATEGORY_OPTIONS = (Object.keys(SERVICE_CATEGORY_LABELS) as
 }));
 
 export const SERVICE_STATUS_LABELS: Record<ServiceStatus, string> = {
-  active: "Đang áp dụng",
-  inactive: "Ngừng áp dụng",
+  active: "Đang hoạt động",
+  inactive: "Tạm ngừng",
 };
 
 export type ServiceOrderStatus = "ordered" | "in_progress" | "result_ready" | "reviewed" | "cancelled";
@@ -63,6 +63,8 @@ export type ServiceOrder = {
   _can?: Record<string, boolean>;
   /** Its own bill is paid (BF-03); the service is done only then. */
   paid: boolean;
+  /** The registered visit it was ordered in, where its result is returned. */
+  appointmentId?: number | null;
 };
 
 export const SERVICE_ORDER_STATUS_LABELS: Record<ServiceOrderStatus, string> = {
@@ -103,7 +105,10 @@ export type Invoice = {
   invoiceNumber: string;
   status: InvoiceStatus;
   kind: InvoiceKind;
-  /** The ordered service a `service` bill is for. */
+  /**
+   * Bills from when each service had its own: the order it was for. A visit's
+   * services now share one bill, a line each (see `items[].serviceOrderId`).
+   */
   serviceOrderId: number | null;
   patient: { id: number; customerCode: string; fullName: string; phone: string | null };
   clinic: { id: string; name: string } | null;
@@ -113,7 +118,15 @@ export type Invoice = {
   paidAt: string | null;
   subtotal: number;
   totalAmount: number;
-  items: { description: string; category: ServiceCategory | null; quantity: number; unitPrice: number; amount: number }[];
+  items: {
+    description: string;
+    category: ServiceCategory | null;
+    quantity: number;
+    unitPrice: number;
+    amount: number;
+    /** The ordered service this line bills; null for the examination. */
+    serviceOrderId?: number | null;
+  }[];
   payments: {
     id: number;
     method: PaymentMethod;

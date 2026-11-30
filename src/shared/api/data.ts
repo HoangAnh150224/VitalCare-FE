@@ -1,13 +1,31 @@
+import type { DataProvider, HttpError } from "@refinedev/core";
 import { createSimpleRestDataProvider } from "@refinedev/rest/simple-rest";
 
 import { API_URL } from "./constants";
 import {
   AUTH_VERSION_HEADER,
-  clearSession,
+  endSession,
   getAccessToken,
   reconcileAuthVersion,
   refreshSession,
 } from "./session";
+
+/**
+ * A request that never got an answer (blocked, offline, server down) rejects with the browser's own
+ * English — "Failed to fetch", Safari's "Load failed", Firefox's "NetworkError…" — and a toast would
+ * show that as is. Said once here in Vietnamese, for the data provider and every `kyInstance` caller.
+ * An abort is not a failure and passes through.
+ */
+const NETWORK_ERROR: HttpError = {
+  message: "Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.",
+  statusCode: 0,
+};
+
+const fetchOrSayWhy: typeof fetch = (input, init) =>
+  fetch(input, init).catch((error: unknown) => {
+    if ((error as Error)?.name === "AbortError") throw error;
+    throw { ...NETWORK_ERROR };
+  });
 
 /**
  * The REST data provider, with the bearer token attached to every request.
@@ -15,13 +33,14 @@ import {
  * The two ky hooks below are the whole of the authentication story for data
  * requests: no page, resource or hook ever sees a token.
  */
-export const { dataProvider, kyInstance } = createSimpleRestDataProvider({
+const rest = createSimpleRestDataProvider({
   apiURL: API_URL,
   kyOptions: {
     // ky retries failed requests by default. Retrying a 401 would race the
     // refresh below and burn the rotated token; retrying a 409 or a 422 would
     // repeat a write the server already rejected on purpose.
     retry: 0,
+    fetch: fetchOrSayWhy,
     hooks: {
       beforeRequest: [
         (request) => {
@@ -53,7 +72,10 @@ export const { dataProvider, kyInstance } = createSimpleRestDataProvider({
           // rather than each burning the rotated token in turn.
           const accessToken = await refreshSession(API_URL);
           if (!accessToken) {
-            clearSession();
+            // Not only cleared but announced: a direct `kyInstance` caller
+            // never reaches `authProvider.onError`, so the route guard has to
+            // be told the session is over.
+            endSession();
             return response;
           }
 
@@ -61,7 +83,7 @@ export const { dataProvider, kyInstance } = createSimpleRestDataProvider({
           // consumed and its Authorization header still holds the dead token.
           const retried = request.clone();
           retried.headers.set("Authorization", `Bearer ${accessToken}`);
-          return fetch(retried);
+          return fetchOrSayWhy(retried);
         },
 
         /**
@@ -138,3 +160,89 @@ export const { dataProvider, kyInstance } = createSimpleRestDataProvider({
     },
   },
 });
+
+export const { kyInstance } = rest;
+
+/**
+ * What a detail screen calls the record it is about, for the sentence below.
+ *
+ * Singular nouns, not the menu labels in `app/resources` ("Nhật ký hoạt động",
+ * "Quản lí phòng khám"): the sentence is about one record.
+ */
+const RECORD_NOUNS: Record<string, string> = {
+  users: "Người dùng",
+  roles: "Vai trò",
+  permissions: "Quyền",
+  row_level_policies: "Chính sách phạm vi dữ liệu",
+  audit_logs: "Hoạt động",
+  clinics: "Phòng khám",
+  organizations: "Tổ chức",
+  departments: "Phòng ban",
+  customers: "Khách hàng",
+  employees: "Nhân viên",
+  appointments: "Lượt đăng ký khám",
+  my_appointments: "Lượt đăng ký khám",
+  devices: "Thiết bị",
+  alerts: "Cảnh báo",
+  alert_rules: "Quy tắc cảnh báo",
+  invoices: "Hóa đơn",
+  medical_services: "Dịch vụ y tế",
+  service_orders: "Chỉ định dịch vụ",
+  clinical_encounters: "Lần khám",
+  licenses: "Chứng chỉ hành nghề",
+  first_aid_articles: "Nội dung sơ cứu",
+  monitoring_assignments: "Phân công theo dõi",
+  notifications: "Thông báo",
+  tasks: "Công việc",
+  blog_posts: "Bài viết",
+  categories: "Danh mục",
+};
+
+/** ky's own timeout ("Request timed out…") has no status either: said the same way as a lost connection. */
+function vietnameseNetworkError(error: unknown): never {
+  if ((error as HttpError)?.statusCode || (error as Error)?.name === "AbortError") throw error;
+  throw { ...NETWORK_ERROR };
+}
+
+const restProvider = Object.fromEntries(
+  Object.entries(rest.dataProvider).map(([name, method]) => [
+    name,
+    typeof method === "function"
+      ? (...args: unknown[]) => {
+          // Only the async ones: `getApiUrl` returns a plain string.
+          const result = (method as (...a: unknown[]) => unknown)(...args);
+          return result instanceof Promise ? result.catch(vietnameseNetworkError) : result;
+        }
+      : method,
+  ])
+) as typeof rest.dataProvider;
+
+/**
+ * The REST data provider, with one change: a record that is not there says so
+ * in Vietnamese.
+ *
+ * Every detail and edit screen reads its record through `getOne` (`useShow`,
+ * `useForm`), and Refine toasts the error's `message` as the description under
+ * "Lỗi (mã trạng thái: …)". The API's 404 text is English ("User with id 5 was
+ * not found"), and an id the API cannot even parse ("abc" for a numeric id)
+ * comes back as a 400 — to the person who edited the URL, both mean the same
+ * thing. Rewritten here once, so every screen gets it and still shows it in
+ * one place: the toast. A screen that draws its own not-found state already
+ * passes `errorNotification: false`, so it never sees this text twice.
+ */
+export const dataProvider: DataProvider = {
+  ...restProvider,
+  getOne: async (params) => {
+    try {
+      return await restProvider.getOne(params);
+    } catch (error) {
+      const status = (error as HttpError)?.statusCode;
+      if (status !== 404 && status !== 400) throw error;
+      const noun = RECORD_NOUNS[params.resource] ?? "Bản ghi";
+      throw {
+        ...(error as HttpError),
+        message: `${noun} với ID: ${params.id} không tồn tại.`,
+      };
+    }
+  },
+};

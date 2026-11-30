@@ -127,6 +127,29 @@ export function DataTable<TData extends BaseRecord>({
   const leafColumns = table.reactTable.getVisibleLeafColumns();
   const isLoading = tableQuery.isLoading;
 
+  // A table that filters in the browser (filters mode "off", or a search over a
+  // whole list fetched at once) holds every row; what the footer counts is the
+  // rows left after its filters, not what the API answered. Filtered on the
+  // server, the API's total is already the filtered one.
+  const filtersHere = table.reactTable.options.manualFiltering === false;
+  const filteredCount = filtersHere ? table.reactTable.getFilteredRowModel().rows.length : undefined;
+  const total = filteredCount ?? tableQuery.data?.total;
+  // Pagination mode "off": the API answered every row and they all sit on one
+  // page, but @refinedev/react-table still sets `manualPagination` and reports
+  // `pageCount` as total / pageSize ("trang 1/3" over 25 rows). Having every
+  // row means there is one page, whatever the mode.
+  const allRowsHere =
+    (tableQuery.data?.data?.length ?? 0) >= (tableQuery.data?.total ?? 0);
+  const shownPageCount =
+    filteredCount === undefined
+      ? allRowsHere ? 1 : pageCount
+      : table.reactTable.options.manualPagination
+        ? // Every row is on the one page the API answered: the filter only narrows it.
+          (tableQuery.data?.data?.length ?? 0) <= pageSize || allRowsHere
+          ? 1
+          : pageCount
+        : Math.max(1, Math.ceil(filteredCount / pageSize));
+
   // Opt-in per table: `column.getCanResize()` defaults to true in TanStack, so
   // gating on the table option is what keeps tables that never asked for
   // resizing free of drag handles.
@@ -408,6 +431,19 @@ export function DataTable<TData extends BaseRecord>({
               <DataTableNoData
                 isOverflowing={isOverflowing}
                 columnsLength={leafColumns.length}
+                // A search term or filter is set (the toolbar's all live in
+                // `columnFilters`), or a filter applied in the browser is
+                // hiding rows the API did answer: the table is not empty,
+                // nothing matches.
+                filtered={
+                  table.reactTable
+                    .getState()
+                    .columnFilters.some(
+                      (filter) => filter.value != null && filter.value !== ""
+                    ) ||
+                  (filtersHere &&
+                    table.reactTable.getCoreRowModel().rows.length > 0)
+                }
               />
             )}
           </TableBody>
@@ -418,19 +454,22 @@ export function DataTable<TData extends BaseRecord>({
           because it is part of the table rather than a control next to one:
           floating it underneath leaves the card ending in a hard edge and the
           page controls belonging to nothing in particular.
+
+          It stays under an empty table too, where it reads "Không có dòng nào":
+          a pager that vanishes leaves nothing saying the answer was zero rows.
         */}
-        {!isLoading && getRowModel().rows?.length > 0 && (
+        {!isLoading && (
           <div
             data-print="hide"
             className={cn("border-t border-border px-3 py-2")}
           >
             <DataTablePagination
               currentPage={currentPage}
-              pageCount={pageCount}
+              pageCount={shownPageCount}
               setCurrentPage={setCurrentPage}
               pageSize={pageSize}
               setPageSize={setPageSize}
-              total={tableQuery.data?.total}
+              total={total}
             />
           </div>
         )}
@@ -468,9 +507,11 @@ function SortIndicator({ sorted }: { sorted: false | "asc" | "desc" }) {
 function DataTableNoData({
   isOverflowing,
   columnsLength,
+  filtered,
 }: {
   isOverflowing: { horizontal: boolean; vertical: boolean };
   columnsLength: number;
+  filtered: boolean;
 }) {
   // A narrowed account sees exactly what a system with no data looks like, and
   // has no way to tell the two apart. Saying which it is costs one sentence and
@@ -516,13 +557,19 @@ function DataTableNoData({
               "bg-accent text-muted-foreground [&_svg]:size-6"
             )}
           >
-            {scoped ? <ShieldOff /> : <Inbox />}
+            {scoped && !filtered ? <ShieldOff /> : <Inbox />}
           </span>
           <div className={cn("text-base", "font-semibold", "text-foreground")}>
-            {scoped ? "Không có dữ liệu trong phạm vi của bạn" : "Chưa có bản ghi nào"}
+            {filtered
+              ? "Không tìm thấy kết quả phù hợp"
+              : scoped
+              ? "Không có dữ liệu trong phạm vi của bạn"
+              : "Chưa có bản ghi nào"}
           </div>
           <div className={cn("max-w-sm", "text-sm", "text-muted-foreground")}>
-            {scoped
+            {filtered
+              ? "Không có dòng nào khớp với từ khóa hoặc bộ lọc đang áp dụng."
+              : scoped
               ? "Bạn có thể truy cập mục này, nhưng không có dòng nào nằm trong phạm vi dữ liệu mà các vai trò của bạn cho phép."
               : "Hiện bảng này chưa có dữ liệu."}
           </div>

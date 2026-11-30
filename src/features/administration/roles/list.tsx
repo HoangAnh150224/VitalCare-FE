@@ -22,10 +22,11 @@ import { EditButton } from "@/shared/components/buttons/edit";
 import { ShowButton } from "@/shared/components/buttons/show";
 import { Badge } from "@/shared/ui/badge";
 import type { Role } from "@/domains/role/types";
+import { ExcelTableExport } from "@/shared/components/data-table/excel-export";
 
 const ADVANCED_FILTER_FIELDS: AdvancedFilterField[] = [
-  { field: "code", label: "Mã", type: "text", placeholder: "Bất kỳ" },
-  { field: "name", label: "Tên", type: "text", placeholder: "Bất kỳ" },
+  { field: "code", label: "Mã", type: "text", placeholder: "Nhập mã vai trò" },
+  { field: "name", label: "Tên", type: "text", placeholder: "Nhập tên vai trò" },
 ];
 
 export const RoleList = () => {
@@ -120,7 +121,14 @@ export const RoleList = () => {
           <>
             <ListToolbar
               table={table}
-              search={<DataTableQuickFilter table={table} />}
+              exportAction={<ExcelTableExport table={table} resource="roles" title="Danh sách vai trò" columns={[
+                { label: "Mã vai trò", width: 26, value: (r: Role) => r.code },
+                { label: "Tên vai trò", width: 34, value: (r: Role) => r.name },
+                { label: "Mô tả", width: 65, value: (r: Role) => r.description ?? "—" },
+                { label: "Số quyền", width: 16, value: (r: Role) => r.permissions.length },
+                { label: "Vai trò hệ thống", width: 22, value: (r: Role) => r.systemRole ? "Có" : "Không" },
+              ]} />}
+              search={<DataTableQuickFilter table={table} placeholder="Tìm theo mã, tên vai trò hoặc mô tả..." />}
               filters={<DataTableAdvancedFilter table={table} fields={ADVANCED_FILTER_FIELDS} />}
             />
             <DataTableFilterChips table={table} fields={ADVANCED_FILTER_FIELDS} />

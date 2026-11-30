@@ -37,6 +37,8 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 
+import { ConversationsWaitingBadge } from "@/features/clinic/conversations/waiting-badge";
+
 /**
  * Resource definitions passed to `<Refine resources={...} />`.
  *
@@ -173,6 +175,24 @@ export const resources: ResourceProps[] = [
     },
   },
 
+  // A doctor's own queue of booked, checked-in patients: where a visit is started.
+  {
+    name: "my_exam_queue",
+    list: "/my-queue",
+    meta: {
+      label: "Hàng chờ khám",
+      icon: <Stethoscope className="h-4 w-4" />,
+    },
+  },
+  {
+    name: "my_active_visits",
+    list: "/my-active-visits",
+    meta: {
+      label: "Đang khám",
+      icon: <ClipboardList className="h-4 w-4" />,
+    },
+  },
+
   // An administrator looking at a customer's or a member of staff's own
   // screens, read-only. Only ADMIN holds `view_as:read`.
   {
@@ -207,6 +227,45 @@ export const resources: ResourceProps[] = [
     },
   },
   {
+    name: "exam_rooms",
+    list: "/exam-rooms",
+    meta: {
+      label: "Điều phối phòng khám",
+      icon: <DoorOpen className="h-4 w-4" />,
+      parent: "clinic",
+    },
+  },
+  // Ordered in an encounter (on its page), carried out from here: no create.
+  {
+    name: "service_orders",
+    list: "/service-orders",
+    show: "/service-orders/show/:id",
+    meta: {
+      label: "Chỉ định dịch vụ",
+      icon: <FlaskConical className="h-4 w-4" />,
+      parent: "clinic",
+    },
+  },
+  // Opened from a patient, so the list has no create button; the create route
+  // exists for the links on a patient's page and on a checked-in appointment.
+  {
+    name: "clinical_encounters",
+    list: "/clinical-encounters",
+    create: "/clinical-encounters/create",
+    edit: "/clinical-encounters/edit/:id",
+    show: "/clinical-encounters/show/:id",
+    meta: {
+      label: "Theo dõi khám",
+      icon: <Stethoscope className="h-4 w-4" />,
+      parent: "clinic",
+    },
+  },
+  {
+    name: "result_returns",
+    list: "/result-returns",
+    meta: { label: "Hẹn trả kết quả", icon: <CalendarClock className="h-4 w-4" />, parent: "clinic" },
+  },
+  {
     name: "customers",
     list: "/customers",
     edit: "/customers/edit/:id",
@@ -227,7 +286,7 @@ export const resources: ResourceProps[] = [
     edit: "/employees/edit/:id",
     show: "/employees/show/:id",
     meta: {
-      label: "Quản trị phòng khám",
+      label: "Quản lí phòng khám",
       icon: <Stethoscope className="h-4 w-4" />,
       parent: "clinic",
     },
@@ -299,20 +358,6 @@ export const resources: ResourceProps[] = [
       parent: "clinic",
     },
   },
-  // Opened from a patient, so the list has no create button; the create route
-  // exists for the links on a patient's page and on a checked-in appointment.
-  {
-    name: "clinical_encounters",
-    list: "/clinical-encounters",
-    create: "/clinical-encounters/create",
-    edit: "/clinical-encounters/edit/:id",
-    show: "/clinical-encounters/show/:id",
-    meta: {
-      label: "Lần khám",
-      icon: <Stethoscope className="h-4 w-4" />,
-      parent: "clinic",
-    },
-  },
   // BF-07: when patients come back for their results; FE-07 what they said; FE-17 licenses.
   // SRS 3.18.10: the roles staff hold at the clinic.
   {
@@ -327,45 +372,21 @@ export const resources: ResourceProps[] = [
     meta: { label: "Báo cáo tổng hợp", icon: <ChartColumn className="h-4 w-4" />, parent: "clinic" },
   },
   {
-    name: "result_returns",
-    list: "/result-returns",
-    meta: { label: "Hẹn trả kết quả", icon: <CalendarClock className="h-4 w-4" />, parent: "clinic" },
-  },
-  {
     name: "feedback",
     list: "/feedback",
+    show: "/feedback/show/:id",
     meta: { label: "Góp ý của bệnh nhân", icon: <MessageSquareHeart className="h-4 w-4" />, parent: "clinic" },
   },
   {
     name: "my_licenses",
     list: "/my-licenses",
-    meta: { label: "Giấy phép của tôi", icon: <Award className="h-4 w-4" />, parent: "clinic" },
+    meta: { label: "Chứng chỉ của tôi", icon: <Award className="h-4 w-4" />, parent: "clinic" },
   },
   {
     name: "licenses",
     list: "/licenses",
-    meta: { label: "Giấy phép nhân viên", icon: <Award className="h-4 w-4" />, parent: "clinic" },
-  },
-  // The floor: rooms, who is in them, who waits. Rooms are added on the clinic's page.
-  {
-    name: "exam_rooms",
-    list: "/exam-rooms",
-    meta: {
-      label: "Điều phối phòng khám",
-      icon: <DoorOpen className="h-4 w-4" />,
-      parent: "clinic",
-    },
-  },
-  // Ordered in an encounter (on its page), carried out from here: no create.
-  {
-    name: "service_orders",
-    list: "/service-orders",
-    show: "/service-orders/show/:id",
-    meta: {
-      label: "Chỉ định dịch vụ",
-      icon: <FlaskConical className="h-4 w-4" />,
-      parent: "clinic",
-    },
+    show: "/licenses/show/:id",
+    meta: { label: "Chứng chỉ hành nghề", icon: <Award className="h-4 w-4" />, parent: "clinic" },
   },
   // The clinic's support inbox (SRS 3.16): patients and guests writing in.
   {
@@ -375,6 +396,8 @@ export const resources: ResourceProps[] = [
     meta: {
       label: "Tin nhắn",
       icon: <MessagesSquare className="h-4 w-4" />,
+      // How many conversations wait on the clinic, live (KAN-146).
+      badge: <ConversationsWaitingBadge />,
       parent: "clinic",
     },
   },
@@ -392,6 +415,14 @@ export const resources: ResourceProps[] = [
       parent: "clinic",
     },
   },
+  // An article's version history (SRS 3.17.9) is not one of Refine's actions,
+  // so it is declared as a hidden child: the breadcrumb then reads "Nội dung
+  // sơ cứu > Lịch sử phiên bản" and the sidebar lights the parent up.
+  {
+    name: "first_aid_history",
+    list: "/first-aid-articles/history/:id",
+    meta: { label: "Lịch sử phiên bản", parent: "first_aid_articles", hide: true },
+  },
   // Issued by concluding an encounter: no create. The report sits under it
   // as a route of its own, guarded by `invoices:report`.
   {
@@ -401,6 +432,15 @@ export const resources: ResourceProps[] = [
     meta: {
       label: "Hóa đơn",
       icon: <ReceiptText className="h-4 w-4" />,
+      parent: "clinic",
+    },
+  },
+  {
+    name: "revenue_report",
+    list: "/invoices/report",
+    meta: {
+      label: "Báo cáo doanh thu",
+      icon: <ChartColumn className="h-4 w-4" />,
       parent: "clinic",
     },
   },
@@ -537,6 +577,7 @@ export const resources: ResourceProps[] = [
   {
     name: "medical_services",
     list: "/medical-services",
+    show: "/medical-services/show/:id",
     create: "/medical-services/create",
     edit: "/medical-services/edit/:id",
     meta: {

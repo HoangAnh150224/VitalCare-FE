@@ -1,5 +1,6 @@
-import { useShow } from "@refinedev/core";
-import { Link } from "react-router";
+import { useNotification, useShow } from "@refinedev/core";
+import { Link, useParams } from "react-router";
+import { useEffect, useRef } from "react";
 import { ShieldIcon, ShieldOffIcon } from "lucide-react";
 
 import { LoadingOverlay } from "@/shared/components/layout/loading-overlay";
@@ -18,7 +19,7 @@ import {
   MetaItem,
   MetaStrip,
 } from "@/shared/components/views/record-detail";
-import { formatDateTime } from "@/shared/lib/format";
+import { formatDateTime, formatVietnamesePhone } from "@/shared/lib/format";
 import type { User } from "@/domains/user/types";
 import { STATUS_LABELS } from "@/domains/user/types";
 import { USER_STATUS_VARIANTS } from "@/shared/lib/status-variants";
@@ -61,14 +62,30 @@ function initials(name?: string | null) {
  * that role grant".
  */
 export const UserShow = () => {
-  const { result: record, query } = useShow<User>({});
+  const { open } = useNotification();
+  const { id } = useParams<{ id: string }>();
+  const { result: record, query } = useShow<User>({ errorNotification: false });
   const { isLoading } = query;
+  const notifiedError = useRef<unknown>(null);
+
+  useEffect(() => {
+    const error = query.error;
+    if (!error || notifiedError.current === error) return;
+    notifiedError.current = error;
+    open?.({
+      type: "error",
+      message:
+        error.statusCode === 404
+          ? `Người dùng với ID: ${id} không tồn tại.`
+          : "Không tải được thông tin người dùng. Vui lòng thử lại.",
+    });
+  }, [id, open, query.error]);
 
   const status = record?.status;
 
   return (
     <ShowView>
-      <ShowViewHeader />
+      <ShowViewHeader canEdit={false} canDelete={false} />
 
       <Card className="py-4">
         <LoadingOverlay loading={isLoading}>
@@ -91,7 +108,7 @@ export const UserShow = () => {
                 )}
               </div>
               <p className="text-muted-foreground text-sm">
-                <span className="font-mono">{record?.phone ?? "—"}</span>
+                <span className="font-mono">{formatVietnamesePhone(record?.phone)}</span>
                 {record?.email ? ` · ${record.email}` : ""}
               </p>
             </div>
@@ -115,7 +132,7 @@ export const UserShow = () => {
         <DetailPanel title="Thông tin định danh">
           <DetailList>
             <DetailRow label="Số điện thoại">
-              <span className="font-mono">{record?.phone ?? "—"}</span>
+              <span className="font-mono">{formatVietnamesePhone(record?.phone)}</span>
             </DetailRow>
             <DetailRow label="Email">
               {record?.email ? (

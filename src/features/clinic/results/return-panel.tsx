@@ -17,10 +17,16 @@ import {
 } from "@/domains/results/types";
 import { refusal, send, vnLocal } from "./send";
 
-/** BF-07 on a visit: when the patient comes back for their results; the patient is told when it is set. */
-export function ReturnPanel({ appointmentId, encounterId }: { appointmentId: number; encounterId: number }) {
+/**
+ * BF-07 on an ordered service: when its result will be in, so the patient
+ * comes back then to the examining doctor's room, where the result is sent.
+ * Set only by the service technician who carries it out, from the order; the
+ * doctor's visit page does not show it.
+ */
+export function ReturnPanel({ appointmentId, orderId }: { appointmentId: number; orderId: number }) {
   const { data: canRead } = useCan({ resource: "result_returns", action: "list" });
-  const { data: canWrite } = useCan({ resource: "result_returns", action: "create" });
+  const { data: canPerform } = useCan({ resource: "service_orders", action: "perform" });
+  const canWrite = { can: canPerform?.can ?? false };
   const queryClient = useQueryClient();
   const { open: notify } = useNotification();
   const [at, setAt] = useState("");
@@ -36,7 +42,7 @@ export function ReturnPanel({ appointmentId, encounterId }: { appointmentId: num
     enabled: Boolean(canRead?.can),
   });
   const schedule = useMutation({
-    mutationFn: () => send("post", "result_returns", { encounterId, scheduledAt: vnLocal(at), note }),
+    mutationFn: () => send("post", `service_orders/${orderId}/result_return`, { scheduledAt: vnLocal(at), note }),
     onSuccess: () => {
       setAt("");
       setNote("");
@@ -55,6 +61,12 @@ export function ReturnPanel({ appointmentId, encounterId }: { appointmentId: num
     <DetailPanel title="Hẹn trả kết quả">
       <div className="flex flex-col gap-3 px-4 py-3 text-sm">
         {rows.length === 0 && <p className="text-muted-foreground">Chưa hẹn ngày trả kết quả.</p>}
+        {canWrite.can && !open && (
+          <p className="text-muted-foreground">
+            Hẹn giờ có kết quả để bệnh nhân quay lại phòng của bác sĩ khám. Kết quả tự gửi về phòng khám khi bạn trả
+            kết quả; bệnh nhân được báo giờ và phòng.
+          </p>
+        )}
         {rows.map((r) => (
           <div key={r.id} className="flex flex-wrap items-center gap-2">
             <span className="font-medium tabular-nums">{formatDateTime(r.scheduledAt)}</span>
@@ -65,12 +77,18 @@ export function ReturnPanel({ appointmentId, encounterId }: { appointmentId: num
         {canWrite?.can && !open && (
           <div className="flex flex-wrap items-end gap-2">
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="return-at">Thời điểm hẹn</Label>
+              <Label htmlFor="return-at">Giờ có kết quả</Label>
               <Input id="return-at" type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} />
             </div>
             <div className="flex min-w-48 flex-1 flex-col gap-1.5">
               <Label htmlFor="return-note">Ghi chú</Label>
-              <Input id="return-note" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+              <Input
+                id="return-note"
+                value={note}
+                maxLength={500}
+                placeholder="Để trống: tự ghi phòng và bác sĩ khám"
+                onChange={(e) => setNote(e.target.value)}
+              />
             </div>
             <Button size="sm" disabled={!at || schedule.isPending} onClick={() => schedule.mutate()}>
               Hẹn trả kết quả

@@ -39,9 +39,12 @@ import {
   SEVERITY_VARIANTS,
   condition,
   valueWithUnit,
+  type Alert,
   type AlertDetail,
+  type Metric,
 } from "@/domains/alerts/types";
 import { CallLogPanel } from "../sharing/call-log-panel";
+import { GAP_MS, MonitorTrace } from "./monitor-trace";
 
 type Step = "notes" | "resolve" | "dismiss";
 
@@ -71,6 +74,201 @@ const STEP_TEXT: Record<
   },
 };
 
+type LiveReading = {
+  id: number;
+  measuredAt: string;
+  heartRate: number | null;
+  spo2: number | null;
+  bodyTemperature: number | null;
+  skinTemperature: number | null;
+};
+
+const beyond = (a: Alert, metric: Metric, v: number | null) =>
+  a.metric === metric &&
+  v != null &&
+  a.threshold != null &&
+  (a.operator === "BELOW" ? v < a.threshold : v > a.threshold);
+
+/**
+ * The patient's readings as the band sends them, newest first: followed every
+ * 3 seconds while the alert is being handled, so the numbers are seen moving
+ * before it is taken up.
+ */
+function LiveReadings({ alert, live }: { alert: Alert; live: boolean }) {
+  const { data, dataUpdatedAt, isError: liveFailed } = useQuery({
+    queryKey: ["alerts", "live", alert.id],
+    queryFn: () =>
+      kyInstance.get(`alerts/${alert.id}/live`).json<LiveReading[]>(),
+    refetchInterval: live ? 3_000 : false,
+  });
+  const rows = data ?? [];
+  const latest = rows[0];
+  const newestAt = latest ? new Date(latest.measuredAt).getTime() : undefined;
+  // Browser clock minus the band's, taken when a newer reading turns up: it
+  // has just arrived, so its age then is the clocks' difference, not a gap.
+  // ponytail: a band uploading a buffered backlog reads as live for GAP_MS; a server receivedAt would settle it.
+  const [clock, setClock] = useState({ newestAt, skew: 0 });
+  if (newestAt !== clock.newestAt) {
+    setClock({
+      newestAt,
+      skew:
+        newestAt != null && clock.newestAt != null && newestAt > clock.newestAt
+          ? dataUpdatedAt - newestAt
+          : clock.skew,
+    });
+  }
+  // As of the last poll: an unchanged reading still re-renders here every 3 seconds through dataUpdatedAt.
+  // A poll that fails leaves dataUpdatedAt where it was, so a failing one is not live either.
+  const stale =
+    liveFailed || newestAt == null || dataUpdatedAt - clock.skew - newestAt > GAP_MS;
+  const body = latest?.bodyTemperature ?? null;
+  const cards: {
+    label: string;
+    metric: Metric;
+    read: (r: LiveReading) => number | null;
+    unit: string;
+    color: string;
+  }[] = [
+    {
+      label: "SpO₂",
+      metric: "SPO2",
+      read: (r) => r.spo2,
+      unit: "%",
+      color: "#1f6f8a",
+    },
+    {
+      label: "Nhịp tim",
+      metric: "HEART_RATE",
+      read: (r) => r.heartRate,
+      unit: " bpm",
+      color: "#b23a48",
+    },
+    {
+      label: body != null ? "Nhiệt độ cơ thể" : "Nhiệt độ da",
+      metric: body != null ? "BODY_TEMPERATURE" : "SKIN_TEMPERATURE",
+      read: (r) => (body != null ? r.bodyTemperature : r.skinTemperature),
+      unit: " °C",
+      color: "#8a5a12",
+    },
+  ];
+  const cell = (metric: Metric, v: number | null, unit: string) =>
+    v == null ? (
+      <span className="text-muted-foreground">—</span>
+    ) : (
+      <span
+        className={
+          beyond(alert, metric, v) ? "text-destructive font-semibold" : ""
+        }
+      >
+        {Number(v)}
+        {unit}
+      </span>
+    );
+  return (
+    <DetailPanel
+      title={
+        live && !stale
+          ? "Số đo trực tiếp · cập nhật mỗi 3 giây"
+          : "Số đo gần nhất"
+      }
+      bodyClassName="p-0"
+    >
+      <div
+        className="grid gap-3 border-b p-4 sm:grid-cols-3"
+        data-testid="alert-live-cards"
+      >
+        {cards.map((c) => {
+          const value = latest ? c.read(latest) : null;
+          return (
+            <div key={c.label} className="rounded-xl border p-4">
+              <p className="text-muted-foreground text-sm">{c.label}</p>
+              <p
+                className={`mt-1 text-3xl font-bold tabular-nums ${
+                  stale
+                    ? "text-muted-foreground"
+                    : value != null && beyond(alert, c.metric, value)
+                      ? "text-destructive"
+                      : ""
+                }`}
+              >
+                {value == null ? "--" : Number(value)}
+                <span className="text-sm font-normal">{c.unit}</span>
+              </p>
+              {latest && (
+                <p className="text-muted-foreground text-xs tabular-nums">
+                  lúc {new Date(latest.measuredAt).toLocaleTimeString("vi-VN")}
+                  {live && stale ? " · mất tín hiệu" : ""}
+                </p>
+              )}
+              <MonitorTrace
+                color={c.color}
+                skew={clock.skew}
+                live={live}
+                points={rows.flatMap((r) => {
+                  const v = c.read(r);
+                  return v == null
+                    ? []
+                    : [
+                        {
+                          at: new Date(r.measuredAt).getTime(),
+                          value: Number(v),
+                        },
+                      ];
+                })}
+              />
+            </div>
+          );
+        })}
+      </div>
+      {rows.length ? (
+        <div className="max-h-72 overflow-auto">
+          <table className="w-full text-sm" data-testid="alert-live-readings">
+            <thead className="text-muted-foreground text-xs">
+              <tr className="border-b">
+                <th className="px-4 py-2 text-left font-medium">
+                  Thời điểm đo
+                </th>
+                <th className="px-4 py-2 text-right font-medium">SpO₂</th>
+                <th className="px-4 py-2 text-right font-medium">Nhịp tim</th>
+                <th className="px-4 py-2 text-right font-medium">
+                  Nhiệt độ cơ thể
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <tr
+                  key={r.id}
+                  className={`border-b last:border-0 ${
+                    i === 0 ? "bg-muted/40 text-base" : ""
+                  }`}
+                >
+                  <td className="px-4 py-2 tabular-nums">
+                    {new Date(r.measuredAt).toLocaleTimeString("vi-VN")}
+                  </td>
+                  <td className="px-4 py-2 text-right tabular-nums">
+                    {cell("SPO2", r.spo2, "%")}
+                  </td>
+                  <td className="px-4 py-2 text-right tabular-nums">
+                    {cell("HEART_RATE", r.heartRate, " bpm")}
+                  </td>
+                  <td className="px-4 py-2 text-right tabular-nums">
+                    {cell("BODY_TEMPERATURE", r.bodyTemperature, " °C")}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="text-muted-foreground p-4 text-sm">
+          Chưa có số đo nào từ thiết bị của bệnh nhân.
+        </p>
+      )}
+    </DetailPanel>
+  );
+}
+
 /**
  * Alert Details (FE-05): who, which measure and how far off, the rule that
  * fired, and the whole Action History — with acknowledge, notes, resolve (with
@@ -78,10 +276,19 @@ const STEP_TEXT: Record<
  */
 export const AlertShow = () => {
   const { id } = useParams();
+  // Remounted per alert: the global keepPreviousData would otherwise show the
+  // last alert (and its buttons) while acting on this one.
+  return <AlertDetails key={id} />;
+};
+
+const AlertDetails = () => {
+  const { id } = useParams();
   const queryClient = useQueryClient();
   const { open: notify } = useNotification();
   const invalidate = useInvalidate();
   const { data: can } = useCan({ resource: "alerts", action: "edit" });
+  // The front desk does not manage devices: for it the device code is text, not a link to a closed screen.
+  const { data: devices } = useCan({ resource: "devices", action: "list" });
   const [step, setStep] = useState<Step | null>(null);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -90,7 +297,11 @@ export const AlertShow = () => {
     queryKey: ["alerts", "detail", id],
     queryFn: () => kyInstance.get(`alerts/${id}`).json<AlertDetail>(),
     enabled: Boolean(id),
-    refetchInterval: 30_000,
+    // An alert still being handled is followed live: the band sends a reading every few seconds.
+    refetchInterval: (query) => {
+      const status = query.state.data?.alert.status;
+      return status === "OPEN" || status === "ACKNOWLEDGED" ? 3_000 : 30_000;
+    },
   });
   const act = useMutation({
     mutationFn: ({ path, note }: { path: string; note?: string }) =>
@@ -181,7 +392,8 @@ export const AlertShow = () => {
           ) : null
         }
       />
-      {isError ? (
+      {/* One failed poll keeps what is already shown; only a never-loaded alert is "not found". */}
+      {isError && !data ? (
         <p className="text-muted-foreground text-sm">
           Không tìm thấy cảnh báo này.
         </p>
@@ -240,15 +452,26 @@ export const AlertShow = () => {
                       to={`/alert-rules/show/${a.ruleId}`}
                       className="hover:underline"
                     >
-                      {a.ruleName} (
-                      {condition(a.metric, a.operator, a.threshold)})
+                      {a.ruleName}
+                      {a.operator && a.threshold != null
+                        ? ` (${condition(a.metric, a.operator, a.threshold)})`
+                        : ""}
                     </Link>
+                  ) : a?.source === "DEVICE" ? (
+                    <>
+                      Thiết bị báo
+                      {a.operator && a.threshold != null
+                        ? ` (${condition(a.metric, a.operator, a.threshold)})`
+                        : ""}
+                    </>
                   ) : (
                     <EmptyValue />
                   )}
                 </DetailRow>
                 <DetailRow label="Thiết bị">
-                  {a?.deviceId ? (
+                  {a?.deviceId && !devices?.can ? (
+                    <span className="font-mono">{a.deviceCode}</span>
+                  ) : a?.deviceId ? (
                     <Link
                       to={`/devices/show/${a.deviceId}`}
                       className="font-mono hover:underline"
@@ -295,6 +518,7 @@ export const AlertShow = () => {
               </DetailList>
             </DetailPanel>
           </div>
+          {a && <LiveReadings alert={a} live={Boolean(active)} />}
           {a && <CallLogPanel alertId={a.id} />}
           <DetailPanel title="Lịch sử xử lý" bodyClassName="p-4">
             <ol className="flex flex-col gap-3" data-testid="alert-history">

@@ -52,13 +52,14 @@ export const AppointmentCreate = () => {
   const { options: customerOptions, onSearch } = useSelect<Customer>({
     resource: "customers",
     optionLabel: (customer) =>
-      `${customer.fullName} · ${customer.phone} · ${customer.customerCode}`,
+      `${customer.fullName} · ${customer.phone ?? "—"} · ${customer.customerCode}`,
     optionValue: "id",
     onSearch: (value) => [{ field: "q", operator: "eq", value }],
   });
 
   function onSubmit(values: BookingFormValues) {
-    onFinish({
+    // Returned, so the button stays disabled until the API answers: one click, one registration.
+    return onFinish({
       ...toBookingPayload(values),
       customerId: Number(values.customerId),
       note: values.note || null,
@@ -69,7 +70,7 @@ export const AppointmentCreate = () => {
     <CreateView>
       <CreateViewHeader title="Đăng ký khám" />
       <Form {...form}>
-        <form onSubmit={form.handleSubmit(onSubmit)} className="min-w-0">
+        <form noValidate onSubmit={form.handleSubmit(onSubmit)} className="min-w-0">
           <SectionedFormPanel>
             <FormSection title="Bệnh nhân" description="Đăng ký khám này của ai.">
               <FormField

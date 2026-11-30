@@ -6,6 +6,7 @@ import {
   useLink,
   useRefineOptions,
   usePermissions,
+  useResourceParams,
   type TreeMenuItem,
 } from "@refinedev/core";
 import {
@@ -13,7 +14,13 @@ import {
   ListIcon,
   PanelLeftIcon,
 } from "lucide-react";
-import { CLINIC_ADMIN_MENU, hiddenMenus, isClinicAdminOnly, permissionFor } from "@/shared/lib/permissions";
+import {
+  CLINIC_ADMIN_MENU,
+  hiddenMenus,
+  isClinicAdminOnly,
+  permissionFor,
+  sidebarOnlyHidden,
+} from "@/shared/lib/permissions";
 import { getAuthorities } from "@/shared/api/session";
 
 import {
@@ -112,7 +119,9 @@ function useAccessibleMenuItems(items: TreeMenuItem[]): TreeMenuItem[] {
 
   return React.useMemo(() => {
     if (!permissions) return items;
-    const hidden = hiddenMenus(getAuthorities()?.roles);
+    const roles = getAuthorities()?.roles;
+    const hidden = hiddenMenus(roles);
+    const notInMenu = sidebarOnlyHidden(roles);
 
     const filter = (nodes: TreeMenuItem[]): TreeMenuItem[] =>
       nodes.flatMap((node) => {
@@ -123,7 +132,7 @@ function useAccessibleMenuItems(items: TreeMenuItem[]): TreeMenuItem[] {
         // A node with no surviving children is only kept if it is a real
         // destination in its own right and this account may open it.
         if (!node.route) return [];
-        if (hidden.has(node.name)) return [];
+        if (hidden.has(node.name) || notInMenu.has(node.name)) return [];
 
         const required = permissionFor(node.name, "list");
         return !required || permissions.includes(required) ? [node] : [];
@@ -165,7 +174,14 @@ function clinicAdminMenu(items: TreeMenuItem[]): TreeMenuItem[] {
 
 export function Sidebar() {
   const { open, isMobile } = useShadcnSidebar();
-  const { menuItems, selectedKey } = useMenu();
+  const { menuItems, selectedKey: resourceKey } = useMenu();
+  const { resource } = useResourceParams();
+  // A hidden sub-page (an article's version history) has no item of its own:
+  // the one it sits under is selected, whose key is this one less its last part.
+  const selectedKey =
+    resource?.meta?.hide && resource.meta.parent
+      ? resourceKey.slice(0, resourceKey.lastIndexOf("/"))
+      : resourceKey;
   const visibleItems = useAccessibleMenuItems(
     isClinicAdminOnly(getAuthorities()?.roles) ? clinicAdminMenu(menuItems) : menuItems
   );
@@ -463,7 +479,8 @@ function SidebarLink({ item, selectedKey, isCollapsed }: MenuItemProps) {
           {badge != null && (
             <span
               className={cn(
-                "flex h-5 min-w-5 items-center justify-center rounded-full px-1.5",
+                // A live badge renders nothing at zero; the pill goes with it.
+                "flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 empty:hidden",
                 "bg-sidebar-primary/15 text-[10px] font-semibold text-sidebar-primary"
               )}
             >

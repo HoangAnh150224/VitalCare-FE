@@ -87,7 +87,9 @@ export const WalkInRegistration = () => {
   const { options: customerOptions, onSearch } = useSelect<Customer>({
     resource: "customers",
     optionLabel: (customer) =>
-      `${customer.fullName} · ${customer.phone} · ${customer.customerCode}${customer.nationalId ? ` · ID …${customer.nationalId.slice(-4)}` : ""}`,
+      `${customer.fullName} · ${customer.phone ?? "—"} · ${customer.customerCode}${
+        customer.nationalId ? ` · ID …${customer.nationalId.slice(-4)}` : ""
+      }`,
     optionValue: "id",
     onSearch: (value) => [{ field: "q", operator: "eq", value }],
   });
@@ -105,12 +107,13 @@ export const WalkInRegistration = () => {
                   fullName: values.fullName.trim(),
                   phone: values.phone,
                   dateOfBirth: values.dateOfBirth,
-                  nationalId: values.nationalId.trim() || null,
+                  nationalId: values.nationalId.trim(),
                   gender: values.gender,
                 }
               : null,
           clinicId: values.clinicId || undefined,
           reason: values.reason.trim(),
+          department: values.department,
           note: values.note?.trim() || null,
         },
         config: { headers: { "Content-Type": "application/json" } },
@@ -155,7 +158,7 @@ export const WalkInRegistration = () => {
     <CreateView>
       <CreateViewHeader title="Đăng ký khám vãng lai" />
       <Form {...form}>
-        <form onSubmit={form.handleSubmit(submit)} className="min-w-0">
+        <form noValidate onSubmit={form.handleSubmit(submit)} className="min-w-0">
           <SectionedFormPanel>
             <FormSection
               title="Bệnh nhân"
@@ -181,7 +184,12 @@ export const WalkInRegistration = () => {
                   rules={{ required: "Vui lòng chọn khách hàng" }}
                   render={({ field }) => (
                     <FormItem className="md:col-span-8">
-                      <FormLabel>Khách hàng</FormLabel>
+                      <FormLabel>
+                        Khách hàng{" "}
+                        <span className="text-destructive" aria-hidden="true">
+                          *
+                        </span>
+                      </FormLabel>
                       <Input
                         placeholder="Tìm theo tên, số điện thoại, mã hồ sơ hoặc giấy tờ định danh"
                         onChange={(event) => onSearch(event.target.value)}
@@ -220,13 +228,22 @@ export const WalkInRegistration = () => {
                     name="fullName"
                     rules={{
                       required: "Nhập họ tên",
+                      validate: (value) => value.trim() !== "" || "Nhập họ tên",
                       maxLength: { value: 255, message: "Tối đa 255 ký tự" },
                     }}
                     render={({ field }) => (
                       <FormItem className="md:col-span-6">
-                        <FormLabel>Họ và tên</FormLabel>
+                        <FormLabel>
+                          Họ và tên{" "}
+                          <span className="text-destructive" aria-hidden="true">
+                            *
+                          </span>
+                        </FormLabel>
                         <FormControl>
-                          <Input {...field} />
+                          <Input
+                            {...field}
+                            placeholder="Nhập họ và tên bệnh nhân"
+                          />
                         </FormControl>
                         <FormMessage />
                       </FormItem>
@@ -244,7 +261,12 @@ export const WalkInRegistration = () => {
                     }}
                     render={({ field }) => (
                       <FormItem className="md:col-span-6">
-                        <FormLabel>Số điện thoại</FormLabel>
+                        <FormLabel>
+                          Số điện thoại{" "}
+                          <span className="text-destructive" aria-hidden="true">
+                            *
+                          </span>
+                        </FormLabel>
                         <FormControl>
                           <Input
                             {...field}
@@ -252,7 +274,10 @@ export const WalkInRegistration = () => {
                             placeholder="0901234567"
                           />
                         </FormControl>
-                        <FormDescription>Số liên hệ của hồ sơ; không tạo tài khoản đăng nhập cho bệnh nhân vãng lai.</FormDescription>
+                        <FormDescription>
+                          Số liên hệ của hồ sơ; không tạo tài khoản đăng nhập
+                          cho bệnh nhân vãng lai.
+                        </FormDescription>
                         <FormMessage />
                       </FormItem>
                     )}
@@ -260,12 +285,25 @@ export const WalkInRegistration = () => {
                   <FormField
                     control={form.control}
                     name="dateOfBirth"
-                    rules={{ required: "Nhập ngày sinh", validate: (value) => birthDateProblem(value) }}
+                    rules={{
+                      required: "Nhập ngày sinh",
+                      validate: (value) => birthDateProblem(value),
+                    }}
                     render={({ field }) => (
                       <FormItem className="md:col-span-6">
-                        <FormLabel>Ngày sinh</FormLabel>
+                        <FormLabel>
+                          Ngày sinh{" "}
+                          <span className="text-destructive" aria-hidden="true">
+                            *
+                          </span>
+                        </FormLabel>
                         <FormControl>
-                          <Input {...field} type="date" min={oldestBirthDate()} max={clinicToday()} />
+                          <Input
+                            {...field}
+                            type="date"
+                            min={oldestBirthDate()}
+                            max={clinicToday()}
+                          />
                         </FormControl>
                         <FormMessage />
                       </FormItem>
@@ -274,14 +312,31 @@ export const WalkInRegistration = () => {
                   <FormField
                     control={form.control}
                     name="nationalId"
-                    rules={{ maxLength: { value: 32, message: "Tối đa 32 ký tự" } }}
+                    rules={{
+                      required: "Nhập số giấy tờ định danh",
+                      validate: (value) =>
+                        value.trim() !== "" || "Nhập số giấy tờ định danh",
+                      maxLength: { value: 32, message: "Tối đa 32 ký tự" },
+                    }}
                     render={({ field }) => (
                       <FormItem className="md:col-span-6">
-                        <FormLabel>Số giấy tờ định danh (nếu có)</FormLabel>
+                        <FormLabel>
+                          Số giấy tờ định danh{" "}
+                          <span className="text-destructive" aria-hidden="true">
+                            *
+                          </span>
+                        </FormLabel>
                         <FormControl>
-                          <Input {...field} maxLength={32} />
+                          <Input
+                            {...field}
+                            maxLength={32}
+                            placeholder="Nhập số CCCD hoặc hộ chiếu"
+                          />
                         </FormControl>
-                        <FormDescription>Dùng cùng họ tên, ngày sinh và số liên hệ để phát hiện hồ sơ trùng.</FormDescription>
+                        <FormDescription>
+                          Dùng cùng họ tên, ngày sinh và số liên hệ để phát hiện
+                          hồ sơ trùng.
+                        </FormDescription>
                         <FormMessage />
                       </FormItem>
                     )}
@@ -292,7 +347,12 @@ export const WalkInRegistration = () => {
                     rules={{ required: "Chọn giới tính" }}
                     render={({ field }) => (
                       <FormItem className="md:col-span-6">
-                        <FormLabel>Giới tính</FormLabel>
+                        <FormLabel>
+                          Giới tính{" "}
+                          <span className="text-destructive" aria-hidden="true">
+                            *
+                          </span>
+                        </FormLabel>
                         <Select
                           onValueChange={field.onChange}
                           value={field.value}
