@@ -13,7 +13,12 @@ export type MonitoringOrder = {
   orderedByName: string | null;
   endedAt: string | null;
   endNote: string | null;
+  /** Minutes between two kept readings; the patient's phone syncs and averages the band over this long. */
+  cycleMinutes: number;
 };
+
+/** The cycles a doctor may choose, as the server accepts them. */
+export const ORDER_CYCLES = [1, 5, 10, 30] as const;
 
 export const ORDER_STATUS_LABELS: Record<MonitoringOrder["status"], string> = {
   ACTIVE: "Đang theo dõi (đã đồng ý)",
