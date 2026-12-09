@@ -88,6 +88,7 @@ export const RESULT_FILE_ACCEPT = "application/pdf,image/png,image/jpeg";
 export const RESULT_FILE_MAX_BYTES = 10 * 1024 * 1024;
 
 export type InvoiceStatus = "unpaid" | "paid" | "cancelled";
+/** `vnpay` is no longer offered; it stays for the payments recorded with it, shown as SePay. */
 export type PaymentMethod = "cash" | "bank_transfer" | "vnpay";
 export type PaymentStatus = "pending" | "paid" | "failed";
 
@@ -153,7 +154,7 @@ export const INVOICE_STATUS_OPTIONS = (Object.keys(INVOICE_STATUS_LABELS) as Inv
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   cash: "Tiền mặt",
   bank_transfer: "Chuyển khoản",
-  vnpay: "VNPay",
+  vnpay: "SePay",
 };
 
 export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
@@ -162,7 +163,6 @@ export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
   failed: "Thất bại",
 };
 
-/** `GET /my_appointments/{id}/invoice`: the bill, and whether it can be paid online. */
 /** Where to transfer the money for an unpaid bill: the VietQR code is built from these. */
 export type TransferInstructions = {
   /** What VietQR is given: a short name or the bank's BIN. */
@@ -177,7 +177,7 @@ export type TransferInstructions = {
 };
 
 /** `transfer` is null when the bill is paid or the clinic has no account set up for transfers. */
-export type OwnInvoice = { invoice: Invoice; onlinePayment: boolean; transfer?: TransferInstructions | null };
+export type OwnInvoice = { invoice: Invoice; transfer?: TransferInstructions | null };
 
 /** One day of `GET /invoices/report`, or the period's total (date null). */
 export type RevenueDay = {

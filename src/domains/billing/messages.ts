@@ -8,11 +8,6 @@
 const MESSAGES: [prefix: string, vi: string | ((message: string) => string)][] = [
   // Payment
   ["This bill is already settled", "Hóa đơn này đã được thanh toán."],
-  [
-    "The patient started paying online",
-    "Bệnh nhân đang thanh toán qua VNPay (trong 15 phút gần đây). Chờ giao dịch xong hoặc hết hạn rồi mới thu tại quầy.",
-  ],
-  ["Online payment is not set up", "Phòng khám chưa bật thanh toán online. Vui lòng thanh toán tại quầy."],
   ["At the counter: cash or bank transfer", "Tại quầy chỉ nhận tiền mặt hoặc chuyển khoản."],
   ["Pick how it was paid", "Chọn hình thức thanh toán."],
   // Revenue report
@@ -65,6 +60,17 @@ const MESSAGES: [prefix: string, vi: string | ((message: string) => string)][] =
   ["Write the result", "Nhập kết quả."],
   ["The result must be at most", "Kết quả quá dài (tối đa 20.000 ký tự)."],
   ["The instruction must be at most", "Ghi chú quá dài (tối đa 1.000 ký tự)."],
+  // The desk sending a waiting visit to one doctor's line
+  ["Only a visit waiting today can be sent to a doctor", "Chỉ điều phối được lượt khám đã tiếp nhận và đang chờ trong hôm nay."],
+  [
+    "A referral or a patient back with results stays",
+    "Lượt chuyển khám hoặc bệnh nhân quay lại sau khi làm chỉ định phải ở lại với bác sĩ của mình.",
+  ],
+  [
+    "This patient was already called",
+    "Bệnh nhân đã được gọi một lần nên không điều sang bác sĩ khác được; chỉ đưa về hàng chờ chung được.",
+  ],
+  ["That doctor is not in a room right now", "Bác sĩ này hiện không ngồi phòng khám nào."],
   // Sending a patient out, and referrals
   ["Nothing ordered is waiting to be done", "Chưa có chỉ định nào cần làm. Chỉ định dịch vụ trước rồi mới cho bệnh nhân đi làm."],
   ["Only a patient in the room can be sent out", "Chỉ cho đi làm chỉ định khi bệnh nhân đang ở trong phòng."],

@@ -5,15 +5,17 @@ import { API_URL } from "@/shared/api/constants";
 import { DetailPanel } from "@/shared/components/views/record-detail";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import { formatDateTime } from "@/shared/lib/format";
 import { billingErrorNotification } from "@/domains/billing/messages";
-import { ORDER_STATUS_LABELS, ORDER_STATUS_VARIANTS } from "@/domains/sharing/types";
+import { ORDER_CYCLES, ORDER_STATUS_LABELS, ORDER_STATUS_VARIANTS } from "@/domains/sharing/types";
 import { monitoringOrdersKey, useMonitoringOrders } from "./use-monitoring-orders";
 
 /**
  * BF-04 on a patient: the monitoring orders and the patient's answers. The
  * order itself is written with the doctor's conclusion (the consultation panel); this shows what
- * was ordered and lets a doctor end an active one. A patient never ordered
+ * was ordered and lets a doctor end an active one or set how often its readings
+ * are kept (the cycle the patient's phone syncs the band on). A patient never ordered
  * monitoring gets no panel at all.
  */
 export function MonitoringOrdersPanel({ customerId }: { customerId: number }) {
@@ -42,6 +44,18 @@ export function MonitoringOrdersPanel({ customerId }: { customerId: number }) {
       // Read again either way: a failed answer does not say whether the order was ended.
       { onSettled: () => void queryClient.invalidateQueries({ queryKey: monitoringOrdersKey(customerId) }) }
     );
+  const setCycle = (id: number, cycleMinutes: number) =>
+    mutate(
+      {
+        url: `${API_URL}/monitoring_orders/${id}/cycle`,
+        method: "post",
+        values: { cycleMinutes },
+        config: { headers: { "Content-Type": "application/json" } },
+        successNotification: () => ({ type: "success", message: `Đã đặt chu kỳ đo ${cycleMinutes} phút` }),
+        errorNotification: billingErrorNotification,
+      },
+      { onSettled: () => void queryClient.invalidateQueries({ queryKey: monitoringOrdersKey(customerId) }) }
+    );
   const orders = data ?? [];
   if (!canRead?.can || orders.length === 0) return null;
 
@@ -60,6 +74,30 @@ export function MonitoringOrdersPanel({ customerId }: { customerId: number }) {
                 {o.orderedByName ? ` · ${o.orderedByName}` : ""}
                 {o.consentNote ? ` · ${o.consentNote}` : ""}
               </span>
+              {o.status === "ACTIVE" &&
+                (canWrite?.can ? (
+                  <div className="text-muted-foreground mt-2 flex items-center gap-2 text-xs">
+                    Chu kỳ đo
+                    <Select
+                      value={String(o.cycleMinutes)}
+                      onValueChange={(value) => setCycle(o.id, Number(value))}
+                      disabled={mutation.isPending}
+                    >
+                      <SelectTrigger size="sm" aria-label="Chu kỳ đo" data-testid="order-cycle">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {ORDER_CYCLES.map((minutes) => (
+                          <SelectItem key={minutes} value={String(minutes)}>
+                            {minutes} phút
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : (
+                  <span className="text-muted-foreground text-xs">Chu kỳ đo: {o.cycleMinutes} phút</span>
+                ))}
             </span>
             <span className="flex items-center gap-2">
               <Badge variant={ORDER_STATUS_VARIANTS[o.status]}>

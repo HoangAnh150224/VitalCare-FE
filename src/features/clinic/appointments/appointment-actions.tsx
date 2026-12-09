@@ -30,6 +30,7 @@ import { GENDER_LABELS, type Customer } from "@/domains/customer/types";
 import { ID_TYPE_LABELS } from "@/domains/profile/types";
 import { formatQueueNumber } from "@/domains/appointment/types";
 import { formatLocalDate } from "@/shared/lib/format";
+import { CheckInDoctor, SHARED_LINE } from "./check-in-doctor";
 import { clinicToday } from "./clinic-day";
 import { useClinicDoctors } from "./doctor-day";
 
@@ -73,6 +74,8 @@ export function AppointmentActions({ appointment, resource, size = "default", co
   // (there is no un-check-in), which also has the desk match the person to their papers.
   const [confirming, setConfirming] = useState<"cancel" | "no-show" | "check-in" | null>(null);
   const [reason, setReason] = useState("");
+  // Whose line a checked-in visit joins: a doctor in a room now, or the clinic's shared line.
+  const [routeDoctor, setRouteDoctor] = useState(SHARED_LINE);
   // The clinic cancelling a customer's visit has to say why; the API refuses
   // it otherwise. A customer cancelling their own only confirms.
   const desk = resource === "appointments";
@@ -110,7 +113,7 @@ export function AppointmentActions({ appointment, resource, size = "default", co
   }
 
   const finish = (message: string, data: Appointment | undefined, description?: string) => {
-    // The customer's side also drops its slip's bills (a useCustom query), so a cancelled visit stops offering VNPay.
+    // The customer's side also drops its slip's bills (a useCustom query), so a cancelled visit stops offering payment.
     invalidate({ resource, invalidates: desk ? ["detail", "list"] : ["all"], id: appointment.id });
     open?.({ type: "success", message, description });
     if (data) onDone?.(data);
@@ -121,7 +124,12 @@ export function AppointmentActions({ appointment, resource, size = "default", co
       {
         url: `${API_URL}/${resource}/${appointment.id}/${action}`,
         method: "post",
-        values: action === "cancel" && desk ? { reason: reason.trim() } : {},
+        values:
+          action === "cancel" && desk
+            ? { reason: reason.trim() }
+            : action === "check-in" && routeDoctor !== SHARED_LINE
+              ? { employeeId: Number(routeDoctor) }
+              : {},
         // See ResetPasswordCard: without it Spring answers 415.
         config: { headers: { "Content-Type": "application/json" } },
         successNotification: false,
@@ -177,7 +185,14 @@ export function AppointmentActions({ appointment, resource, size = "default", co
   return (
     <div className="flex flex-wrap gap-2">
       {showCheckIn && (
-        <Button size={size} onClick={() => setConfirming("check-in")} disabled={busy}>
+        <Button
+          size={size}
+          onClick={() => {
+            setRouteDoctor(SHARED_LINE);
+            setConfirming("check-in");
+          }}
+          disabled={busy}
+        >
           <LogInIcon />
           Tiếp nhận
         </Button>
@@ -285,7 +300,7 @@ export function AppointmentActions({ appointment, resource, size = "default", co
             </AlertDialogTitle>
             <AlertDialogDescription>
               {confirming === "check-in"
-                ? `Số ${formatQueueNumber(appointment.queueNumber)} · ${appointment.doctor ? appointment.doctor.fullName : "vào hàng chờ chung"}. Đối chiếu thông tin dưới đây với giấy tờ tuỳ thân của người tới khám; tiếp nhận xong không huỷ được.`
+                ? `Số ${formatQueueNumber(appointment.queueNumber)}${appointment.doctor ? ` · ${appointment.doctor.fullName}` : ""}. Đối chiếu thông tin dưới đây với giấy tờ tuỳ thân của người tới khám; tiếp nhận xong không huỷ được.`
                 : `${visit}. ${
                     confirming === "no-show"
                       ? "Lượt đăng ký sẽ đóng lại; bệnh nhân muốn khám phải đăng ký mới."
@@ -294,6 +309,9 @@ export function AppointmentActions({ appointment, resource, size = "default", co
             </AlertDialogDescription>
           </AlertDialogHeader>
           {confirming === "check-in" && <CheckInIdentity appointment={appointment} />}
+          {confirming === "check-in" && !appointment.doctor && (
+            <CheckInDoctor appointment={appointment} value={routeDoctor} onChange={setRouteDoctor} />
+          )}
           {confirming === "cancel" && desk && (
             <Textarea
               value={reason}
